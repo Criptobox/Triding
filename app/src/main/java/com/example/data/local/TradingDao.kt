@@ -41,6 +41,9 @@ interface TradingDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertPredictions(records: List<PredictionRecordEntity>)
 
+    @Query("SELECT * FROM prediction_records WHERE symbol = :symbol AND outcomeStatus = 'PENDING' ORDER BY createdAtMillis DESC")
+    suspend fun getPendingPredictionsForSymbol(symbol: String): List<PredictionRecordEntity>
+
     // Risk Audit Log
     @Query("SELECT * FROM risk_audit_log ORDER BY createdAtMillis DESC LIMIT 50")
     fun observeRiskLogs(): Flow<List<RiskAuditEntity>>

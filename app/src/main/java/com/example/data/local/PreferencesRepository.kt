@@ -8,6 +8,8 @@ import androidx.datastore.preferences.core.doublePreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.data.model.AiProviderConfig
+import com.example.data.model.AiProviderType
 import com.example.data.model.JiHuConfig
 import com.example.data.model.MarketSegment
 import com.example.data.model.RiskLimits
@@ -38,6 +40,16 @@ class PreferencesRepository(private val context: Context) {
         val JIHU_AUTO_CHECK = booleanPreferencesKey("jihu_auto_check")
         val JIHU_LAST_CHECKED = stringPreferencesKey("jihu_last_checked")
         val JIHU_LAST_TAG = stringPreferencesKey("jihu_last_tag")
+
+        val AI_GEMINI_ENABLED = booleanPreferencesKey("ai_gemini_enabled")
+        val AI_API_KEY = stringPreferencesKey("ai_api_key")
+        val AI_MODEL_NAME = stringPreferencesKey("ai_model_name")
+        val AI_TEMPERATURE = doublePreferencesKey("ai_temperature")
+        val AI_SHOW_REASONING = booleanPreferencesKey("ai_show_reasoning")
+        val AI_PROVIDER_TYPE = stringPreferencesKey("ai_provider_type")
+        val AI_BASE_URL = stringPreferencesKey("ai_base_url")
+        val AI_AVAILABLE_MODELS = stringPreferencesKey("ai_available_models")
+        val AI_AUTO_FAILOVER = booleanPreferencesKey("ai_auto_failover")
     }
 
     val activeSegment: Flow<MarketSegment> = context.dataStore.data.map { prefs ->
@@ -73,6 +85,28 @@ class PreferencesRepository(private val context: Context) {
             autoCheckOnStart = prefs[Keys.JIHU_AUTO_CHECK] ?: false,
             lastCheckedAt = prefs[Keys.JIHU_LAST_CHECKED] ?: "Nunca",
             lastKnownTag = prefs[Keys.JIHU_LAST_TAG] ?: ""
+        )
+    }
+
+    val aiConfig: Flow<AiProviderConfig> = context.dataStore.data.map { prefs ->
+        val pType = runCatching {
+            AiProviderType.valueOf(prefs[Keys.AI_PROVIDER_TYPE] ?: AiProviderType.GEMINI.name)
+        }.getOrDefault(AiProviderType.GEMINI)
+        val rawModels = prefs[Keys.AI_AVAILABLE_MODELS].orEmpty()
+        val parsedModels = rawModels.split("\n")
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .ifEmpty { pType.defaultModels }
+        AiProviderConfig(
+            geminiEnabled = prefs[Keys.AI_GEMINI_ENABLED] ?: false,
+            providerType = pType,
+            baseUrl = (prefs[Keys.AI_BASE_URL] ?: pType.defaultBaseUrl).ifBlank { pType.defaultBaseUrl },
+            apiKey = SecureKeyStore.decrypt(prefs[Keys.AI_API_KEY] ?: ""),
+            modelName = prefs[Keys.AI_MODEL_NAME] ?: parsedModels.firstOrNull() ?: "gemini-2.5-flash",
+            availableModels = parsedModels,
+            autoFailover = prefs[Keys.AI_AUTO_FAILOVER] ?: true,
+            temperature = prefs[Keys.AI_TEMPERATURE] ?: 0.25,
+            showReasoningTrace = prefs[Keys.AI_SHOW_REASONING] ?: true
         )
     }
 
@@ -117,6 +151,22 @@ class PreferencesRepository(private val context: Context) {
             if (latestTag.isNotBlank()) {
                 prefs[Keys.JIHU_LAST_TAG] = latestTag
             }
+        }
+    }
+
+    suspend fun updateAiConfig(config: AiProviderConfig) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.AI_GEMINI_ENABLED] = config.geminiEnabled
+            prefs[Keys.AI_PROVIDER_TYPE] = config.providerType.name
+            prefs[Keys.AI_BASE_URL] = config.baseUrl.trim().trimEnd('/').ifBlank { config.providerType.defaultBaseUrl }
+            prefs[Keys.AI_API_KEY] = SecureKeyStore.encrypt(config.apiKey.trim())
+            val safeModels = config.availableModels.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+                .ifEmpty { config.providerType.defaultModels }
+            prefs[Keys.AI_AVAILABLE_MODELS] = safeModels.joinToString("\n")
+            prefs[Keys.AI_MODEL_NAME] = config.modelName.trim().ifBlank { safeModels.first() }
+            prefs[Keys.AI_AUTO_FAILOVER] = config.autoFailover
+            prefs[Keys.AI_TEMPERATURE] = config.temperature.coerceIn(0.0, 1.0)
+            prefs[Keys.AI_SHOW_REASONING] = config.showReasoningTrace
         }
     }
 }
