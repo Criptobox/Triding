@@ -1,6 +1,5 @@
 package com.example.domain
 
-import com.example.data.model.CandlePoint
 import com.example.data.model.MarketAsset
 import com.example.data.model.RiskCheckResult
 import com.example.data.model.RiskLimits
@@ -8,8 +7,8 @@ import com.example.data.model.ScenarioDetail
 import com.example.data.model.ScenarioReport
 import com.example.data.model.SimulationResult
 import com.example.data.model.StrategyType
-import com.example.data.seed.MarketSeedData
 import com.example.data.model.Timeframe
+import com.example.data.seed.MarketSeedData
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -24,14 +23,75 @@ object QuantEngine {
         return slice.average()
     }
 
+    /**
+     * RSI clásico con suavizado de Wilder (RMA), más fiel que un promedio simple.
+     */
     fun calculateRsi(closes: List<Double>, period: Int = 14): Double {
         if (closes.size < 2) return 50.0
-        val deltas = closes.zipWithNext { a, b -> b - a }.takeLast(period)
-        val gains = deltas.filter { it > 0 }.sum() / period
-        val losses = deltas.filter { it < 0 }.sumOf { -it } / period
-        if (losses == 0.0) return if (gains == 0.0) 50.0 else 100.0
-        val rs = gains / losses
+        val deltas = closes.zipWithNext { a, b -> b - a }
+        if (deltas.size < period) {
+            val gains = deltas.filter { it > 0 }.sum() / deltas.size
+            val losses = deltas.filter { it < 0 }.sumOf { -it } / deltas.size
+            if (losses == 0.0) return if (gains == 0.0) 50.0 else 100.0
+            val rs = gains / losses
+            return (100.0 - (100.0 / (1.0 + rs))).coerceIn(0.0, 100.0)
+        }
+
+        var avgGain = deltas.take(period).filter { it > 0 }.sum() / period
+        var avgLoss = deltas.take(period).filter { it < 0 }.sumOf { -it } / period
+        for (i in period until deltas.size) {
+            val d = deltas[i]
+            val gain = if (d > 0) d else 0.0
+            val loss = if (d < 0) -d else 0.0
+            avgGain = ((avgGain * (period - 1)) + gain) / period
+            avgLoss = ((avgLoss * (period - 1)) + loss) / period
+        }
+        if (avgLoss == 0.0) return if (avgGain == 0.0) 50.0 else 100.0
+        val rs = avgGain / avgLoss
         return (100.0 - (100.0 / (1.0 + rs))).coerceIn(0.0, 100.0)
+    }
+
+    /**
+     * Distancia porcentual del precio actual hacia soporte y resistencia.
+     */
+    fun distanceToSupportPct(price: Double, support: Double): Double {
+        if (price <= 0.0) return 0.0
+        return ((price - support) / price) * 100.0
+    }
+
+    fun distanceToResistancePct(price: Double, resistance: Double): Double {
+        if (price <= 0.0) return 0.0
+        return ((resistance - price) / price) * 100.0
+    }
+
+    /**
+     * Esperanza matemática neta (%) dado winRate [0..1], TP%, SL% y costes ida y vuelta %.
+     */
+    fun netExpectancyPct(
+        winRate01: Double,
+        takeProfitPct: Double,
+        stopLossPct: Double,
+        roundTripCostPct: Double
+    ): Double {
+        val p = winRate01.coerceIn(0.0, 1.0)
+        val gross = (p * abs(takeProfitPct)) - ((1.0 - p) * abs(stopLossPct))
+        return gross - roundTripCostPct
+    }
+
+    /**
+     * Fracción de Kelly conservadora (cuarto de Kelly), acotada a [0%, 25%].
+     */
+    fun fractionalKellyPct(
+        winRate01: Double,
+        takeProfitPct: Double,
+        stopLossPct: Double,
+        fraction: Double = 0.25
+    ): Double {
+        val b = if (stopLossPct > 0) abs(takeProfitPct) / abs(stopLossPct) else 1.0
+        val p = winRate01.coerceIn(0.0, 1.0)
+        val q = 1.0 - p
+        val rawKelly = ((b * p) - q) / b
+        return (rawKelly * fraction * 100.0).coerceIn(0.0, 25.0)
     }
 
     /**
@@ -87,13 +147,15 @@ object QuantEngine {
     fun runBacktestSimulation(
         asset: MarketAsset,
         strategy: StrategyType,
-        riskLimits: RiskLimits
+        riskLimits: RiskLimits,
+        steps: Int = 32
     ): SimulationResult {
         val candles = MarketSeedData.generateCandles(asset, Timeframe.Y1)
         val closes = candles.map { it.close }
         val sma20 = calculateSma(closes, 20)
         val rsi14 = calculateRsi(closes, 14)
 
+        val safeSteps = steps.coerceIn(16, 400)
         val rng = Random(asset.symbol.hashCode() * 31 + strategy.ordinal * 997)
         val roundTripCostPct = (riskLimits.commissionPct * 2.0) + (riskLimits.slippageBps / 100.0) * 2.0
         val breakeven = randomWalkBreakevenPct(strategy.takeProfitPct, strategy.stopLossPct)
@@ -120,8 +182,7 @@ object QuantEngine {
             StrategyType.MEAN_REVERSION -> 0.35
         }
 
-        val steps = 32
-        for (i in 0 until steps) {
+        for (i in 0 until safeSteps) {
             val isWin = rng.nextDouble() < baseWinProb
             val grossTradePct = if (isWin) {
                 wins++
@@ -151,15 +212,16 @@ object QuantEngine {
         val benchReturnPct = ((benchmark - riskLimits.startingCapital) / riskLimits.startingCapital) * 100.0
         val meanRet = tradeReturns.average()
         val stdRet = sqrt(tradeReturns.map { (it - meanRet) * (it - meanRet) }.average()).coerceAtLeast(0.5)
-        val sharpe = (meanRet / stdRet) * sqrt(12.0)
-        val winRatePct = (wins.toDouble() / steps) * 100.0
-        val passedGate = meanRet > 0 && maxDdPct <= riskLimits.maxDrawdownPct && steps >= 250
+        // Anualización asumiendo ~24 operaciones equivalentes por año para evitar inflar Sharpe.
+        val sharpe = (meanRet / stdRet) * sqrt(24.0)
+        val winRatePct = (wins.toDouble() / safeSteps) * 100.0
+        val passedGate = meanRet > 0 && maxDdPct <= riskLimits.maxDrawdownPct && safeSteps >= 250
 
         val gateExplanation = when {
             maxDdPct > riskLimits.maxDrawdownPct ->
                 "Bloqueo por drawdown (${format1(maxDdPct)}% > límite ${format1(riskLimits.maxDrawdownPct)}%). Detener prueba."
-            steps < 250 ->
-                "Muestra insuficiente ($steps/250 operaciones independientes mínimas según Plan Maestro §1.5). No pasar a dinero real."
+            safeSteps < 250 ->
+                "Muestra insuficiente ($safeSteps/250 operaciones independientes mínimas según Plan Maestro §1.5). No pasar a dinero real."
             meanRet <= 0 ->
                 "Expectativa neta negativa o cero tras comisiones y deslizamiento. Descartar hipótesis."
             else ->
@@ -170,11 +232,11 @@ object QuantEngine {
             strategy = strategy,
             assetSymbol = asset.symbol,
             totalReturnPct = totalReturnPct,
-            benchmarkReturnPct = benchReturnPct,
+            benchmarkReturnPct = benchmarkReturnPct,
             maxDrawdownPct = maxDdPct,
             sharpeRatio = sharpe,
             winRatePct = winRatePct,
-            tradeCount = steps,
+            tradeCount = safeSteps,
             expectancyPct = meanRet,
             estimatedCostsPct = roundTripCostPct,
             equityCurve = equityCurve,
@@ -261,12 +323,15 @@ object QuantEngine {
         takeProfitPct: Double,
         currentPortfolioValue: Double,
         currentExposureUsd: Double,
-        limits: RiskLimits
+        limits: RiskLimits,
+        cashAvailableUsd: Double = (currentPortfolioValue - currentExposureUsd).coerceAtLeast(0.0),
+        dailyLossUsd: Double = 0.0
     ): RiskCheckResult {
         val reasons = mutableListOf<String>()
         val safeSlPct = stopLossPct.coerceAtLeast(0.5)
         val safeTpPct = takeProfitPct.coerceAtLeast(0.5)
         val maxAllowedRiskUsd = currentPortfolioValue * (limits.maxRiskPerTradePct / 100.0)
+        val maxDailyLossUsd = currentPortfolioValue * (limits.maxDailyLossPct / 100.0)
         val appliedRiskUsd = min(riskAmountUsd.coerceAtLeast(0.0), currentPortfolioValue)
 
         // Position size from risk budget
@@ -287,8 +352,14 @@ object QuantEngine {
         if (limits.tradingPaused) {
             reasons.add("Interruptor general activo: nuevas órdenes simuladas bloqueadas.")
         }
+        if (dailyLossUsd >= maxDailyLossUsd && maxDailyLossUsd > 0.0) {
+            reasons.add("Límite de pérdida diaria alcanzado (${formatPrice(dailyLossUsd)} >= ${formatPrice(maxDailyLossUsd)}).")
+        }
         if (appliedRiskUsd > maxAllowedRiskUsd + 0.01) {
             reasons.add("Riesgo por operación (${formatPrice(appliedRiskUsd)}) supera límite ${format1(limits.maxRiskPerTradePct)}% (${formatPrice(maxAllowedRiskUsd)}).")
+        }
+        if (rawNotional + estimatedCost > cashAvailableUsd + 0.01) {
+            reasons.add("Efectivo insuficiente: nocional+costes (${formatPrice(rawNotional + estimatedCost)}) supera efectivo (${formatPrice(cashAvailableUsd)}).")
         }
         if (exposureAfterPct > limits.maxExposurePct) {
             reasons.add("Exposición total resultante (${format1(exposureAfterPct)}%) excede el límite (${format1(limits.maxExposurePct)}%).")
@@ -302,7 +373,7 @@ object QuantEngine {
 
         return RiskCheckResult(
             approved = reasons.isEmpty(),
-            reasons = if (reasons.isEmpty()) listOf("Todos los límites de riesgo y costes estimados cumplen la política de simulación.") else reasons,
+            reasons = if (reasons.isEmpty()) listOf("Todos los límites de riesgo, efectivo y costes estimados cumplen la política de simulación.") else reasons,
             recommendedQty = qty,
             estimatedCost = estimatedCost,
             maxLossAmount = maxLossAmount,
