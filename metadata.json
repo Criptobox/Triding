@@ -1,0 +1,6 @@
+{
+  "name": "Trading Intel",
+  "description": "Análisis de mercados multiagente con escenarios, simulación y actualizaciones desde JiHu.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

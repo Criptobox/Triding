@@ -1,0 +1,73 @@
+# Pipeline de CI/CD para JiHu (GitLab CN - https://jihulab.com)
+# Construye automáticamente el APK de Trading Intel y publica un Release al crear un tag vX.Y.Z
+
+image: eclipse-temurin:17-jdk
+
+stages:
+  - build
+  - release
+
+variables:
+  ANDROID_COMPILE_SDK: "37"
+  ANDROID_BUILD_TOOLS: "36.0.0"
+  ANDROID_SDK_ROOT: "$CI_PROJECT_DIR/.android-sdk"
+  GRADLE_USER_HOME: "$CI_PROJECT_DIR/.gradle"
+
+cache:
+  key: "$CI_COMMIT_REF_SLUG"
+  paths:
+    - .gradle/caches
+    - .gradle/wrapper
+
+build_apk:
+  stage: build
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+/
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+  before_script:
+    - mkdir -p "$ANDROID_SDK_ROOT/cmdline-tools"
+    - apt-get update -qq && apt-get install -y -qq wget unzip
+    - wget -q https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -O cmdtools.zip
+    - unzip -q cmdtools.zip -d "$ANDROID_SDK_ROOT/cmdline-tools"
+    - mv "$ANDROID_SDK_ROOT/cmdline-tools/cmdline-tools" "$ANDROID_SDK_ROOT/cmdline-tools/latest"
+    - yes | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
+    - "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "platforms;android-${ANDROID_COMPILE_SDK}" "build-tools;${ANDROID_BUILD_TOOLS}" "platform-tools"
+    - chmod +x ./gradlew
+  script:
+    # Para firmar release con tu keystore en JiHu CI/CD Variables:
+    # KEYSTORE_BASE64, STORE_PASSWORD, KEY_PASSWORD
+    - |
+      if [ -n "$KEYSTORE_BASE64" ]; then
+        echo "$KEYSTORE_BASE64" | base64 -d > my-upload-key.jks
+        ./gradlew :app:assembleRelease
+        APK_PATH="app/build/outputs/apk/release/app-release.apk"
+      else
+        ./gradlew :app:assembleDebug
+        APK_PATH="app/build/outputs/apk/debug/app-debug.apk"
+      fi
+    - mkdir -p dist
+    - cp "$APK_PATH" "dist/TradingIntel-${CI_COMMIT_REF_SLUG}.apk"
+  artifacts:
+    name: "TradingIntel-${CI_COMMIT_REF_SLUG}"
+    paths:
+      - dist/*.apk
+    expire_in: 30 days
+
+publish_jihu_release:
+  stage: release
+  image: registry.gitlab.com/gitlab-org/release-cli:latest
+  needs:
+    - job: build_apk
+      artifacts: true
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+/
+  script:
+    - echo "Publicando release $CI_COMMIT_TAG en JiHu..."
+  release:
+    tag_name: "$CI_COMMIT_TAG"
+    name: "Trading Intel $CI_COMMIT_TAG"
+    description: "Actualización generada automáticamente desde JiHu CI/CD para la app Trading Intel."
+    assets:
+      links:
+        - name: "TradingIntel-${CI_COMMIT_REF_SLUG}.apk"
+          url: "${CI_JOB_URL}/artifacts/raw/dist/TradingIntel-${CI_COMMIT_REF_SLUG}.apk"

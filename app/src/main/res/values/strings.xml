@@ -1,0 +1,37 @@
+<resources>
+    <string name="app_name">Trading Intel</string>
+    <string name="brand_full_title">Trading Intelligence</string>
+    <string name="brand_tagline">Análisis multiagente · Simulación educativa</string>
+    <string name="badge_simulation">SIMULACIÓN</string>
+    <string name="badge_paper_only">Solo papel · Sin dinero real</string>
+
+    <string name="nav_home">Inicio</string>
+    <string name="nav_market">Mercado</string>
+    <string name="nav_council">Consejo</string>
+    <string name="nav_simulate">Simular</string>
+    <string name="nav_settings">Ajustes</string>
+
+    <string name="segment_stocks">Acciones</string>
+    <string name="segment_crypto">Cripto</string>
+    <string name="segment_all">Todos</string>
+    <string name="segment_etf">ETF</string>
+
+    <string name="notice_ai_firebase">Modo de demostración: las respuestas de los agentes son ejemplos locales. El análisis con IA en vivo requiere activar Firebase en AI Studio.</string>
+    <string name="notice_no_opportunity">Hoy no hay nada recomendable para operar</string>
+    <string name="notice_uncalibrated_prob">Probabilidad ilustrativa: sin calibración histórica suficiente</string>
+
+    <string name="jihu_section_title">Actualizaciones desde JiHu</string>
+    <string name="jihu_check_button">Buscar actualización</string>
+    <string name="jihu_open_download">Abrir descarga en JiHu</string>
+    <string name="jihu_compliance_note">Por políticas del programa de distribución, la descarga se abre en el navegador externo de JiHu en lugar de instalar APKs dentro de la app.</string>
+    <string name="jihu_checking">Consultando releases en JiHu…</string>
+    <string name="jihu_up_to_date">Tienes la versión más reciente</string>
+    <string name="jihu_update_available">Nueva versión disponible</string>
+
+    <string name="action_back">Volver</string>
+    <string name="action_favorite">Favorito</string>
+    <string name="action_share">Compartir</string>
+    <string name="action_run_sim">Ejecutar simulación</string>
+    <string name="action_stop_trading">Detener Trading</string>
+    <string name="action_resume_trading">Reanudar Simulación</string>
+</resources>
