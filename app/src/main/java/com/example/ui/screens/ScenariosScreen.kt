@@ -174,6 +174,34 @@ fun ScenariosScreen(
                             }
                         }
                         Spacer(modifier = Modifier.height(12.dp))
+                        // Barra visual apilada de probabilidades (Subida / Lateral / Caída)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(10.dp)
+                                .clip(RoundedCornerShape(6.dp)),
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(report.bullish.probabilityPct.coerceAtLeast(1).toFloat())
+                                    .height(10.dp)
+                                    .background(EmeraldBull)
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .weight(report.sideways.probabilityPct.coerceAtLeast(1).toFloat())
+                                    .height(10.dp)
+                                    .background(Color(0xFF4B8DFF))
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .weight(report.bearish.probabilityPct.coerceAtLeast(1).toFloat())
+                                    .height(10.dp)
+                                    .background(CoralBear)
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(10.dp))
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier

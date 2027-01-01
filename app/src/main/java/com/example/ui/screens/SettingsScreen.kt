@@ -60,10 +60,29 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Box
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import com.example.data.model.AiProviderConfig
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.ui.text.input.VisualTransformation
+import com.example.data.model.AiModelStatus
+import com.example.data.model.AiProviderType
 import com.example.R
 import com.example.data.model.JiHuConfig
 import com.example.data.model.UpdateCheckState
 import com.example.notifications.AlertNotificationHelper
+import com.example.ui.components.AiProviderLogo
 import com.example.ui.components.FirebaseNoticeBanner
 import com.example.ui.components.ObsidianCard
 import com.example.ui.components.SectionLogoBadge
@@ -90,13 +109,41 @@ fun SettingsScreen(
     onTestAlert: (Context) -> Boolean = { false },
     onScanAlerts: (Context) -> Int = { 0 },
     onOpenHistory: () -> Unit,
-    onOpenRisk: () -> Unit
+    onOpenRisk: () -> Unit,
+    aiConfig: AiProviderConfig = AiProviderConfig(),
+    aiModelStatuses: List<AiModelStatus> = emptyList(),
+    aiModelsLoading: Boolean = false,
+    aiProbeRunning: Boolean = false,
+    aiStatusMessage: String? = null,
+    onSaveAiConfig: (AiProviderConfig) -> Unit = {},
+    onLoadAiModels: (AiProviderConfig, Boolean) -> Unit = { _, _ -> },
+    onProbeAiModels: (AiProviderConfig) -> Unit = {}
 ) {
     val context = LocalContext.current
     var instanceUrl by remember(jiHuConfig.instanceUrl) { mutableStateOf(jiHuConfig.instanceUrl) }
     var projectPath by remember(jiHuConfig.projectPath) { mutableStateOf(jiHuConfig.projectPath) }
     var autoCheck by remember(jiHuConfig.autoCheckOnStart) { mutableStateOf(jiHuConfig.autoCheckOnStart) }
     var notifEnabled by remember { mutableStateOf(AlertNotificationHelper.hasNotificationPermission(context)) }
+    var aiEnabled by remember(aiConfig.geminiEnabled) { mutableStateOf(aiConfig.geminiEnabled) }
+    var aiProvider by remember(aiConfig.providerType) { mutableStateOf(aiConfig.providerType) }
+    var aiBaseUrl by remember(aiConfig.baseUrl) { mutableStateOf(aiConfig.baseUrl) }
+    var aiApiKey by remember(aiConfig.apiKey) { mutableStateOf(aiConfig.apiKey) }
+    var aiKeyVisible by remember { mutableStateOf(false) }
+    var aiModel by remember(aiConfig.modelName) { mutableStateOf(aiConfig.modelName) }
+    var aiAutoFailover by remember(aiConfig.autoFailover) { mutableStateOf(aiConfig.autoFailover) }
+    var aiShowReasoning by remember(aiConfig.showReasoningTrace) { mutableStateOf(aiConfig.showReasoningTrace) }
+
+    fun currentDraftAiConfig(): AiProviderConfig = AiProviderConfig(
+        geminiEnabled = aiEnabled,
+        providerType = aiProvider,
+        baseUrl = aiBaseUrl.trim().ifBlank { aiProvider.defaultBaseUrl },
+        apiKey = aiApiKey.trim(),
+        modelName = aiModel.trim().ifBlank { aiConfig.availableModels.firstOrNull() ?: aiProvider.defaultModels.first() },
+        availableModels = if (aiProvider == aiConfig.providerType) aiConfig.availableModels else aiProvider.defaultModels,
+        autoFailover = aiAutoFailover,
+        temperature = aiConfig.temperature,
+        showReasoningTrace = aiShowReasoning
+    )
 
     val notifLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -471,18 +518,365 @@ fun SettingsScreen(
             }
         }
 
-        // Modelos IA Status (Mockup #12)
+        // Hub Multi-Proveedor de IA (estilo pasarela: cargar modelos, probar y dejar solo los que funcionan + failover)
         item {
-            SettingsInfoCard(
-                icon = Icons.Default.Memory,
-                iconTint = SlateBlueInfo,
-                title = "Modelos de IA",
-                subtitle = "Sin conexión en vivo (Firebase rechazado en configuración)",
-                statusLabel = "Local Demo",
-                statusColor = SlateBlueInfo,
-                statusBg = SlateBlueContainer
-            )
+            val isLiveAi = aiEnabled && (aiApiKey.isNotBlank() || aiProvider.allowsAnonymous)
+            val statusByModel = remember(aiModelStatuses) { aiModelStatuses.associateBy { it.id } }
+            val shownModels = remember(aiProvider, aiConfig.providerType, aiConfig.availableModels) {
+                if (aiProvider == aiConfig.providerType) aiConfig.availableModels else aiProvider.defaultModels
+            }
+
+            ObsidianCard(
+                borderColor = if (isLiveAi) AmberPrimary.copy(alpha = 0.65f) else SlateBlueInfo.copy(alpha = 0.45f),
+                glowColor = if (isLiveAi) AmberPrimary else SlateBlueInfo,
+                modifier = Modifier.testTag("settings_ai_config_card")
+            ) {
+                // Header
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    SectionLogoBadge(
+                        icon = Icons.Default.AutoAwesome,
+                        accent = if (isLiveAi) AmberPrimary else SlateBlueInfo,
+                        size = 36.dp
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Proveedores de IA y Failover",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onBackground
+                        )
+                        Text(
+                            text = "Todo se guarda cifrado en este dispositivo.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    StatusPill(
+                        text = if (isLiveAi) "LISTO" else "LOCAL",
+                        color = if (isLiveAi) EmeraldBull else SlateBlueInfo,
+                        containerColor = if (isLiveAi) EmeraldContainer else SlateBlueContainer
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                // Chips horizontales de proveedores (como la captura)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    AiProviderType.entries.forEach { provider ->
+                        val selected = aiProvider == provider
+                        val dotColor = when (provider) {
+                            AiProviderType.GEMINI -> EmeraldBull
+                            AiProviderType.OPENROUTER -> AmberPrimary
+                            AiProviderType.GROQ -> SlateBlueInfo
+                            AiProviderType.OPENCODE_ZEN -> Color(0xFF38BDF8)
+                            AiProviderType.CEREBRAS -> CoralBear
+                            AiProviderType.NVIDIA -> Color(0xFF84CC16)
+                            AiProviderType.CUSTOM -> Color(0xFFA78BFA)
+                        }
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(20.dp))
+                                .background(if (selected) ObsidianSurfaceElevated else Color.Transparent)
+                                .border(
+                                    width = if (selected) 1.4.dp else 1.dp,
+                                    color = if (selected) AmberPrimary else ObsidianBorder,
+                                    shape = RoundedCornerShape(20.dp)
+                                )
+                                .clickable {
+                                    aiProvider = provider
+                                    aiBaseUrl = provider.defaultBaseUrl
+                                    aiModel = provider.defaultModels.first()
+                                }
+                                .padding(horizontal = 12.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            AiProviderLogo(providerType = provider, size = 15.dp)
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = provider.displayName,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (selected) AmberPrimary else MaterialTheme.colorScheme.onSurface,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                // Encabezado del proveedor activo + switch
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = aiProvider.displayName,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onBackground,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = aiProvider.subtitle,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = aiEnabled,
+                        onCheckedChange = { aiEnabled = it },
+                        colors = SwitchDefaults.colors(checkedTrackColor = AmberPrimary)
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                // API Key con botón mostrar/ocultar
+                OutlinedTextField(
+                    value = aiApiKey,
+                    onValueChange = { aiApiKey = it },
+                    label = { Text("API key") },
+                    placeholder = { Text(if (aiProvider.allowsAnonymous) "Opcional (modo anónimo)" else "sk-... / AIza...") },
+                    singleLine = true,
+                    visualTransformation = if (aiKeyVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        androidx.compose.material3.IconButton(onClick = { aiKeyVisible = !aiKeyVisible }) {
+                            Icon(
+                                imageVector = if (aiKeyVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                contentDescription = if (aiKeyVisible) "Ocultar clave" else "Mostrar clave",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    },
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = AmberPrimary,
+                        unfocusedBorderColor = ObsidianBorder
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Spacer(modifier = Modifier.height(6.dp))
+
+                OutlinedButton(
+                    onClick = {
+                        runCatching {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(aiProvider.signupUrl)))
+                        }
+                    },
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.height(38.dp)
+                ) {
+                    Icon(Icons.Default.OpenInNew, contentDescription = null, modifier = Modifier.size(15.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Obtener clave gratis / Docs", style = MaterialTheme.typography.labelMedium)
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                // URL de la API editable
+                OutlinedTextField(
+                    value = aiBaseUrl,
+                    onValueChange = { aiBaseUrl = it },
+                    label = { Text("URL de la API") },
+                    singleLine = true,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = AmberPrimary,
+                        unfocusedBorderColor = ObsidianBorder
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                // Botones: Cargar modelos | Probar modelos (solo dejar funcionales)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = { onLoadAiModels(currentDraftAiConfig(), false) },
+                        enabled = !aiModelsLoading && !aiProbeRunning,
+                        shape = RoundedCornerShape(11.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(44.dp)
+                    ) {
+                        if (aiModelsLoading) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = AmberPrimary)
+                        } else {
+                            Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Cargar modelos", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = { onProbeAiModels(currentDraftAiConfig()) },
+                        enabled = !aiModelsLoading && !aiProbeRunning,
+                        shape = RoundedCornerShape(11.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(44.dp)
+                    ) {
+                        if (aiProbeRunning) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = EmeraldBull)
+                        } else {
+                            Icon(Icons.Default.VerifiedUser, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Probar y filtrar", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                // Botón todo-en-uno: Cargar todas, probarlas y dejar solo las que funcionan
+                Button(
+                    onClick = { onLoadAiModels(currentDraftAiConfig(), true) },
+                    enabled = !aiModelsLoading && !aiProbeRunning,
+                    colors = ButtonDefaults.buttonColors(containerColor = AmberPrimary, contentColor = Color(0xFF1A1100)),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(46.dp)
+                ) {
+                    Text(
+                        text = if (aiModelsLoading || aiProbeRunning) "Verificando modelos…" else "Cargar, probar y dejar solo funcionales",
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1
+                    )
+                }
+
+                if (!aiStatusMessage.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = aiStatusMessage,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = EmeraldBull
+                    )
+                }
+
+                // Lista de modelos disponibles / verificados
+                if (shownModels.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text(
+                        text = "Modelos activos (${shownModels.size}) — toca para elegir principal:",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        shownModels.forEach { mId ->
+                            val selected = aiModel == mId
+                            val st = statusByModel[mId]
+                            val badge = when (st?.isWorking) {
+                                true -> "✓ ${st.latencyMs ?: 0}ms"
+                                false -> "✗"
+                                null -> ""
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .background(if (selected) AmberPrimary else ObsidianSurfaceElevated)
+                                    .border(
+                                        1.dp,
+                                        when {
+                                            selected -> AmberPrimary
+                                            st?.isWorking == true -> EmeraldBull.copy(alpha = 0.6f)
+                                            st?.isWorking == false -> CoralBear.copy(alpha = 0.5f)
+                                            else -> ObsidianBorder
+                                        },
+                                        RoundedCornerShape(9.dp)
+                                    )
+                                    .clickable { aiModel = mId }
+                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                            ) {
+                                Text(
+                                    text = if (badge.isNotEmpty()) "$mId ($badge)" else mId,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (selected) Color(0xFF1A1100) else MaterialTheme.colorScheme.onSurface,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "Auto-failover (si falla un modelo, brinca al otro)",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Switch(
+                        checked = aiAutoFailover,
+                        onCheckedChange = { aiAutoFailover = it },
+                        colors = SwitchDefaults.colors(checkedTrackColor = EmeraldBull)
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "Mostrar razonamiento paso a paso",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Switch(
+                        checked = aiShowReasoning,
+                        onCheckedChange = { aiShowReasoning = it },
+                        colors = SwitchDefaults.colors(checkedTrackColor = AmberPrimary)
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(6.dp))
+                OutlinedButton(
+                    onClick = {
+                        val draft = currentDraftAiConfig()
+                        onSaveAiConfig(draft)
+                        Toast.makeText(
+                            context,
+                            "Guardado: ${draft.providerType.displayName} · ${draft.modelName}",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    },
+                    shape = RoundedCornerShape(11.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(44.dp)
+                ) {
+                    Text("Guardar configuración", fontWeight = FontWeight.SemiBold)
+                }
+            }
         }
+
         item {
             FirebaseNoticeBanner(text = stringResource(R.string.notice_ai_firebase))
         }
