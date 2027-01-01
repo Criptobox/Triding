@@ -57,6 +57,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -302,27 +303,38 @@ fun ObsidianCard(
     onClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    val shape = RoundedCornerShape(18.dp)
+    val shape = RoundedCornerShape(20.dp)
     val baseModifier = if (onClick != null) {
         modifier
+            .shadow(elevation = 10.dp, shape = shape, ambientColor = Color.Black, spotColor = (glowColor ?: Color.Black).copy(alpha = 0.25f))
             .clip(shape)
             .clickable(onClick = onClick)
     } else {
         modifier
+            .shadow(elevation = 8.dp, shape = shape, ambientColor = Color.Black, spotColor = (glowColor ?: Color.Black).copy(alpha = 0.18f))
     }
 
     Surface(
         modifier = baseModifier,
         shape = shape,
         color = ObsidianSurface,
-        border = BorderStroke(1.dp, borderColor),
-        tonalElevation = 0.dp
+        border = BorderStroke(
+            width = 1.dp,
+            brush = Brush.verticalGradient(
+                listOf(
+                    (glowColor ?: Color.White).copy(alpha = if (glowColor != null) 0.52f else 0.16f),
+                    borderColor.copy(alpha = 0.65f)
+                )
+            )
+        ),
+        tonalElevation = 2.dp
     ) {
         Box(
             modifier = Modifier.background(
                 Brush.verticalGradient(
                     colors = listOf(
-                        (glowColor ?: Color.White).copy(alpha = if (glowColor != null) 0.09f else 0.025f),
+                        (glowColor ?: Color.White).copy(alpha = if (glowColor != null) 0.13f else 0.05f),
+                        Color(0xFF141821).copy(alpha = 0.35f),
                         Color.Transparent
                     )
                 )
@@ -473,11 +485,11 @@ fun MarketSegmentSelector(
 }
 
 /**
- * Role-specific animated avatar with visual task overlays:
- * - N (Buscando info): sweeping horizontal scanner beam + floating magnifier badge + radar arc
- * - A (Calculando): animated equalizer quant bars + dual spinning precision arcs
- * - M (Auditando riesgo): cautious micro-tilt shake + pulsing shield badge & border
- * - E (Proyectando alcista): buoyant upward bounce + soaring spark dots & emerald aura
+ * Refined role-specific animated avatar:
+ * - Idle: grounded and calm (zero jitter/wobble), crisp border & status dot.
+ * - Working: smooth spring lift + soft breathing radial halo + rounded sweep ring
+ *   and a subtle, role-specific inner overlay (scanner line, quant bars, shield pulse, or rising glow).
+ * - Completed: smooth emerald status indicator.
  */
 @Composable
 fun AgentAvatar(
@@ -496,111 +508,70 @@ fun AgentAvatar(
     val previewPainter = if (LocalInspectionMode.current) painterResource(resId) else null
 
     val infinite = rememberInfiniteTransition(label = "agent_${agentId.code}")
-    val speedFactor = if (isWorking) 0.45f else 1.0f
 
-    val scanProgress by infinite.animateFloat(
+    // Smooth transitions when entering/leaving active state (no abrupt snaps)
+    val activeScale by animateFloatAsState(
+        targetValue = when {
+            isWorking -> 1.07f
+            selected -> 1.02f
+            else -> 1.0f
+        },
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow),
+        label = "scale_${agentId.code}"
+    )
+
+    val activeLiftDp by animateDpAsState(
+        targetValue = if (isWorking) (-3).dp else 0.dp,
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow),
+        label = "lift_${agentId.code}"
+    )
+
+    val overlayAlpha by animateFloatAsState(
+        targetValue = if (isWorking) 1f else 0f,
+        animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing),
+        label = "ov_alpha_${agentId.code}"
+    )
+
+    val borderColor by animateColorAsState(
+        targetValue = when {
+            isWorking -> accent
+            isCompleted -> EmeraldBull.copy(alpha = 0.85f)
+            selected -> accent.copy(alpha = 0.70f)
+            else -> accent.copy(alpha = 0.35f)
+        },
+        animationSpec = tween(durationMillis = 280),
+        label = "border_${agentId.code}"
+    )
+
+    // Gentle, continuous animations used ONLY when working
+    val pulse by infinite.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = if (isWorking) 900 else 2400, easing = FastOutSlowInEasing),
+            animation = tween(durationMillis = 1350, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
         ),
-        label = "scan_${agentId.code}"
-    )
-
-    val translationX by infinite.animateFloat(
-        initialValue = when {
-            agentId == AgentId.N -> if (isWorking) -3.5f else -1.2f
-            agentId == AgentId.M && isWorking -> -2.8f
-            else -> 0f
-        },
-        targetValue = when {
-            agentId == AgentId.N -> if (isWorking) 3.5f else 1.2f
-            agentId == AgentId.M && isWorking -> 2.8f
-            else -> 0f
-        },
-        animationSpec = infiniteRepeatable(
-            animation = tween(
-                durationMillis = (when (agentId) {
-                    AgentId.N -> 1300
-                    AgentId.M -> 380
-                    else -> 2000
-                } * speedFactor).toInt().coerceAtLeast(160),
-                easing = FastOutSlowInEasing
-            ),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "tx_${agentId.code}"
-    )
-
-    val translationY by infinite.animateFloat(
-        initialValue = when {
-            agentId == AgentId.E -> if (isWorking) 3.0f else 1.2f
-            agentId == AgentId.A -> if (isWorking) 2.2f else 0.7f
-            else -> 0f
-        },
-        targetValue = when {
-            agentId == AgentId.E -> if (isWorking) -6.0f else -2.5f
-            agentId == AgentId.A -> if (isWorking) -2.8f else -1.0f
-            else -> 0f
-        },
-        animationSpec = infiniteRepeatable(
-            animation = tween(
-                durationMillis = (when (agentId) {
-                    AgentId.E -> 1300
-                    AgentId.A -> 760
-                    else -> 2200
-                } * speedFactor).toInt().coerceAtLeast(280),
-                easing = FastOutSlowInEasing
-            ),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "ty_${agentId.code}"
-    )
-
-    val rotation by infinite.animateFloat(
-        initialValue = when {
-            agentId == AgentId.M -> if (isWorking) -6.5f else -2.0f
-            agentId == AgentId.N -> if (isWorking) -2.8f else -0.8f
-            else -> 0f
-        },
-        targetValue = when {
-            agentId == AgentId.M -> if (isWorking) 6.5f else 2.0f
-            agentId == AgentId.N -> if (isWorking) 2.8f else 0.8f
-            else -> 0f
-        },
-        animationSpec = infiniteRepeatable(
-            animation = tween(
-                durationMillis = (when (agentId) {
-                    AgentId.M -> 800
-                    AgentId.N -> 1500
-                    else -> 2400
-                } * speedFactor).toInt().coerceAtLeast(320),
-                easing = FastOutSlowInEasing
-            ),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "rot_${agentId.code}"
+        label = "pulse_${agentId.code}"
     )
 
     val ringSweep by infinite.animateFloat(
         initialValue = 0f,
         targetValue = 360f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = if (isWorking) 1050 else 3600, easing = LinearEasing),
+            animation = tween(durationMillis = 1800, easing = LinearEasing),
             repeatMode = RepeatMode.Restart
         ),
         label = "ring_${agentId.code}"
     )
 
-    val haloAlpha by infinite.animateFloat(
-        initialValue = if (isWorking) 0.40f else 0.16f,
-        targetValue = if (isWorking) 0.96f else 0.42f,
+    val glide by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = (1100 * speedFactor).toInt().coerceAtLeast(380), easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
+            animation = tween(durationMillis = 1500, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Restart
         ),
-        label = "halo_${agentId.code}"
+        label = "glide_${agentId.code}"
     )
 
     val clickableModifier = if (onClick != null) {
@@ -616,53 +587,49 @@ fun AgentAvatar(
         modifier = clickableModifier
     ) {
         Box(
-            modifier = Modifier.size(size + 10.dp),
+            modifier = Modifier.size(size + 12.dp),
             contentAlignment = Alignment.Center
         ) {
-            Canvas(modifier = Modifier.size(size + 10.dp)) {
-                val strokeW = if (isWorking) 2.6.dp.toPx() else 1.5.dp.toPx()
-                when (agentId) {
-                    AgentId.N -> {
-                        drawArc(
-                            color = accent.copy(alpha = haloAlpha),
-                            startAngle = ringSweep,
-                            sweepAngle = if (isWorking) 145f else 80f,
-                            useCenter = false,
-                            style = Stroke(width = strokeW)
-                        )
-                    }
-                    AgentId.A -> {
-                        drawArc(
-                            color = accent.copy(alpha = haloAlpha),
-                            startAngle = ringSweep,
-                            sweepAngle = 72f,
-                            useCenter = false,
-                            style = Stroke(width = strokeW)
-                        )
-                        drawArc(
-                            color = accent.copy(alpha = haloAlpha * 0.7f),
-                            startAngle = ringSweep + 180f,
-                            sweepAngle = 72f,
-                            useCenter = false,
-                            style = Stroke(width = strokeW)
-                        )
-                    }
-                    AgentId.M -> {
-                        drawCircle(
-                            color = accent.copy(alpha = haloAlpha),
-                            radius = (this.size.minDimension / 2f) - 1.dp.toPx(),
-                            style = Stroke(width = strokeW)
-                        )
-                    }
-                    AgentId.E -> {
-                        val r = (this.size.minDimension / 2f) * (0.89f + 0.09f * haloAlpha)
-                        drawCircle(
-                            color = accent.copy(alpha = haloAlpha),
-                            radius = r,
-                            center = Offset(this.size.width / 2f, this.size.height / 2f),
-                            style = Stroke(width = strokeW)
-                        )
-                    }
+            // Soft radial glow + clean orbital arc while working
+            Canvas(modifier = Modifier.size(size + 12.dp)) {
+                val center = Offset(this.size.width / 2f, this.size.height / 2f)
+                val baseRadius = this.size.minDimension / 2f
+                if (overlayAlpha > 0.01f) {
+                    val glowRadius = baseRadius * (0.94f + 0.08f * pulse)
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                accent.copy(alpha = (0.28f + 0.14f * pulse) * overlayAlpha),
+                                Color.Transparent
+                            ),
+                            center = center,
+                            radius = glowRadius
+                        ),
+                        radius = glowRadius,
+                        center = center
+                    )
+
+                    val strokeW = 2.4.dp.toPx()
+                    drawArc(
+                        color = accent.copy(alpha = 0.22f * overlayAlpha),
+                        startAngle = 0f,
+                        sweepAngle = 360f,
+                        useCenter = false,
+                        style = Stroke(width = strokeW * 0.7f)
+                    )
+                    drawArc(
+                        color = accent.copy(alpha = 0.95f * overlayAlpha),
+                        startAngle = ringSweep,
+                        sweepAngle = 92f,
+                        useCenter = false,
+                        style = Stroke(width = strokeW, cap = StrokeCap.Round)
+                    )
+                } else if (isCompleted) {
+                    drawCircle(
+                        color = EmeraldBull.copy(alpha = 0.45f),
+                        radius = baseRadius - 1.dp.toPx(),
+                        style = Stroke(width = 1.6.dp.toPx())
+                    )
                 }
             }
 
@@ -670,15 +637,15 @@ fun AgentAvatar(
                 modifier = Modifier
                     .size(size)
                     .graphicsLayer {
-                        this.translationX = translationX * density
-                        this.translationY = translationY * density
-                        this.rotationZ = rotation
+                        scaleX = activeScale
+                        scaleY = activeScale
+                        translationY = activeLiftDp.toPx()
                     }
                     .clip(RoundedCornerShape(15.dp))
                     .background(Color(0xFF14161A))
                     .border(
-                        width = if (selected || isWorking) 1.8.dp else 1.dp,
-                        color = accent.copy(alpha = if (isWorking) 0.95f else if (isCompleted) 0.75f else 0.45f),
+                        width = if (isWorking) 2.dp else 1.2.dp,
+                        color = borderColor,
                         shape = RoundedCornerShape(15.dp)
                     )
             ) {
@@ -691,66 +658,71 @@ fun AgentAvatar(
                     modifier = Modifier.size(size)
                 )
 
-                // Active task overlay graphics right on the avatar!
-                if (isWorking) {
+                // Subtle role-specific overlay only when working
+                if (overlayAlpha > 0.01f) {
                     Canvas(modifier = Modifier.size(size)) {
                         when (agentId) {
                             AgentId.N -> {
-                                // Sweeping scanner laser bar looking for news/information!
-                                val scanY = this.size.height * (0.15f + 0.70f * scanProgress)
+                                // Smooth downward scanner beam with soft fade
+                                val fade = kotlin.math.sin(glide * Math.PI).toFloat().coerceIn(0f, 1f)
+                                val scanY = this.size.height * glide
+                                val band = 12.dp.toPx()
                                 drawRect(
                                     brush = Brush.verticalGradient(
                                         listOf(
                                             Color.Transparent,
-                                            accent.copy(alpha = 0.55f),
+                                            accent.copy(alpha = 0.48f * fade * overlayAlpha),
                                             Color.Transparent
                                         ),
-                                        startY = scanY - 8.dp.toPx(),
-                                        endY = scanY + 8.dp.toPx()
+                                        startY = scanY - band,
+                                        endY = scanY + band
                                     ),
-                                    topLeft = Offset(0f, scanY - 8.dp.toPx()),
-                                    size = Size(this.size.width, 16.dp.toPx())
+                                    topLeft = Offset(0f, scanY - band),
+                                    size = Size(this.size.width, band * 2f)
                                 )
                             }
                             AgentId.A -> {
-                                // Animated quant equalizer bars along the bottom edge
-                                val barW = this.size.width * 0.10f
-                                val gap = this.size.width * 0.05f
-                                for (i in 0..3) {
-                                    val phase = (scanProgress + i * 0.25f) % 1f
-                                    val hFactor = 0.14f + 0.24f * abs(kotlin.math.sin(phase * Math.PI)).toFloat()
+                                // Clean 3-bar quant pulse at the bottom edge
+                                val barW = this.size.width * 0.11f
+                                val gap = this.size.width * 0.07f
+                                val totalW = barW * 3f + gap * 2f
+                                val startX = (this.size.width - totalW) / 2f
+                                for (i in 0..2) {
+                                    val phase = (glide + i * 0.33f) % 1f
+                                    val hFactor = 0.10f + 0.20f * kotlin.math.sin(phase * Math.PI).toFloat()
                                     val barH = this.size.height * hFactor
-                                    val bx = this.size.width * 0.20f + i * (barW + gap)
                                     drawRoundRect(
-                                        color = accent.copy(alpha = 0.85f),
-                                        topLeft = Offset(bx, this.size.height - barH - 3.dp.toPx()),
+                                        color = accent.copy(alpha = 0.90f * overlayAlpha),
+                                        topLeft = Offset(startX + i * (barW + gap), this.size.height - barH - 4.dp.toPx()),
                                         size = Size(barW, barH),
-                                        cornerRadius = CornerRadius(2f, 2f)
+                                        cornerRadius = CornerRadius(4f, 4f)
                                     )
                                 }
                             }
                             AgentId.M -> {
-                                // Alert tint wash
-                                drawRect(color = accent.copy(alpha = 0.16f * haloAlpha))
+                                // Calm protective shield vignette pulse (no shaking)
+                                drawRect(
+                                    color = accent.copy(alpha = (0.08f + 0.10f * pulse) * overlayAlpha)
+                                )
                             }
                             AgentId.E -> {
-                                // Rising spark dots
-                                for (i in 0..2) {
-                                    val p = (scanProgress + i * 0.33f) % 1f
-                                    val cx = this.size.width * (0.25f + i * 0.25f)
-                                    val cy = this.size.height * (0.85f - p * 0.72f)
-                                    drawCircle(
-                                        color = Color.White.copy(alpha = (1f - p) * 0.9f),
-                                        radius = 2.2.dp.toPx(),
-                                        center = Offset(cx, cy)
+                                // Soft ascending emerald glow wave
+                                drawRect(
+                                    brush = Brush.verticalGradient(
+                                        colors = listOf(
+                                            Color.Transparent,
+                                            accent.copy(alpha = (0.14f + 0.14f * pulse) * overlayAlpha)
+                                        ),
+                                        startY = this.size.height * 0.35f,
+                                        endY = this.size.height
                                     )
-                                }
+                                )
                             }
                         }
                     }
                 }
 
-                // Role micro-badge icon when actively working
+                // Role micro-badge icon when working, crisp dot when idle/completed
                 if (isWorking) {
                     val badgeIcon = when (agentId) {
                         AgentId.N -> Icons.Default.Search
