@@ -9,8 +9,8 @@ data class PricePoint(
 )
 
 enum class LegExitReason(val label: String) {
-    TARGET("objetivo +10 %"),
-    STOP("stop −2 %"),
+    TARGET("objetivo"),
+    STOP("stop"),
     TIME_CLOSE("cierre 10:30 ET")
 }
 
@@ -34,7 +34,11 @@ data class AutoOpeningResult(
     /** Neto sobre lo invertido en el principal: (call % + put %) / 2. */
     val netPct: Double,
     val netMoney: Double,
-    val outcome: OptionsOutcome
+    val outcome: OptionsOutcome,
+    /** Características del movimiento para que el piloto aprenda de esta operación. */
+    val features: OpeningMoveFeatures,
+    val targetPct: Double,
+    val stopPct: Double
 )
 
 /**
@@ -93,7 +97,9 @@ object AutoOpeningEngine {
     fun simulate(
         symbol: String,
         points: List<PricePoint>,
-        investmentPerSymbol: Double
+        investmentPerSymbol: Double,
+        targetPct: Double = OptionsPlan.OPENING_TARGET_PCT,
+        stopPct: Double = OptionsPlan.OPENING_STOP_PCT
     ): AutoOpeningResult? {
         val sorted = points.filter { it.price > 0.0 }.sortedBy { it.timestampMillis }
         val entry = sorted.firstOrNull() ?: return null
@@ -106,10 +112,10 @@ object AutoOpeningEngine {
             val movePct = (point.price - entry.price) / entry.price * 100.0
             val elapsed = (point.timestampMillis - entry.timestampMillis) / 60_000.0
             if (callExit == null) {
-                callExit = checkExit(true, point.timestampMillis, legPct(true, movePct, elapsed))
+                callExit = checkExit(true, point.timestampMillis, legPct(true, movePct, elapsed), targetPct, stopPct)
             }
             if (putExit == null) {
-                putExit = checkExit(false, point.timestampMillis, legPct(false, movePct, elapsed))
+                putExit = checkExit(false, point.timestampMillis, legPct(false, movePct, elapsed), targetPct, stopPct)
             }
         }
 
@@ -152,21 +158,52 @@ object AutoOpeningEngine {
             investmentPerSymbol = investment,
             netPct = netPct,
             netMoney = investment * netPct / 100.0,
-            outcome = outcome
+            outcome = outcome,
+            features = moveFeatures(sorted, entry),
+            targetPct = targetPct,
+            stopPct = stopPct
         )
     }
 
-    private fun checkExit(isCall: Boolean, timestampMillis: Long, pct: Double): LegExit? =
+    private fun checkExit(
+        isCall: Boolean,
+        timestampMillis: Long,
+        pct: Double,
+        targetPct: Double,
+        stopPct: Double
+    ): LegExit? =
         when {
-            pct >= OptionsPlan.OPENING_TARGET_PCT -> LegExit(
-                isCall, timestampMillis, LegExitReason.TARGET, OptionsPlan.OPENING_TARGET_PCT
+            pct >= targetPct -> LegExit(
+                isCall, timestampMillis, LegExitReason.TARGET, targetPct
             )
-            pct <= -OptionsPlan.OPENING_STOP_PCT -> LegExit(
-                isCall, timestampMillis, LegExitReason.STOP,
-                -OptionsPlan.OPENING_STOP_PCT
+            pct <= -stopPct -> LegExit(
+                isCall, timestampMillis, LegExitReason.STOP, -stopPct
             )
             else -> null
         }
+
+    /** Características del movimiento 9:35→10:30 ET para el aprendizaje del piloto. */
+    fun moveFeatures(sorted: List<PricePoint>, entry: PricePoint): OpeningMoveFeatures {
+        val moves = sorted.map { (it.price - entry.price) / entry.price * 100.0 }
+        val first5 = sorted.filter {
+            it.timestampMillis <= entry.timestampMillis + 5 * 60_000L
+        }
+        val first5Range = if (first5.isEmpty()) 0.0 else
+            (first5.maxOf { it.price } - first5.minOf { it.price }) / entry.price * 100.0
+        // Camino resumido cada 5 minutos: último punto disponible hasta ese instante.
+        val path = (0..55 step 5).map { minute ->
+            val limit = entry.timestampMillis + minute * 60_000L
+            val point = sorted.lastOrNull { it.timestampMillis <= limit } ?: entry
+            (point.price - entry.price) / entry.price * 100.0
+        }
+        return OpeningMoveFeatures(
+            underlyingChangePct = moves.lastOrNull() ?: 0.0,
+            maxUpPct = max(0.0, moves.maxOrNull() ?: 0.0),
+            maxDownPct = minOf(0.0, moves.minOrNull() ?: 0.0),
+            first5RangePct = first5Range,
+            pathPctEvery5Min = path
+        )
+    }
 
     /**
      * Puntos de la sesión de apertura: desde las 9:35 ET hasta las 10:30 ET del día
@@ -193,6 +230,7 @@ object AutoOpeningEngine {
         val done = trades
             .filter {
                 it.mode == OptionsMode.OPENING_DOUBLE &&
+                    it.source != OptionsTradeSource.BYBIT_DEMO &&
                     it.timestampMillis in etDayStartMillis until etDayEndMillis
             }
             .map { it.symbol }

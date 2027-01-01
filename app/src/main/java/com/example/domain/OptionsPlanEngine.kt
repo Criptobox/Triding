@@ -72,15 +72,18 @@ object OptionsPlan {
         return leg * OPENING_TARGET_PCT / 100.0 - leg * OPENING_STOP_PCT / 100.0
     }
 
-    /** % neto sobre lo invertido en el principal si hay movimiento fuerte (+4 %). */
-    fun openingStrongMovePct(): Double = (OPENING_TARGET_PCT - OPENING_STOP_PCT) / 2.0
+    /** % neto sobre lo invertido en el principal si hay movimiento fuerte (+4 % con +10/−2). */
+    fun openingStrongMovePct(
+        targetPct: Double = OPENING_TARGET_PCT,
+        stopPct: Double = OPENING_STOP_PCT
+    ): Double = (targetPct - stopPct) / 2.0
 
     /** Latigazo / sin dirección: ambas patas -2 % -> neto -2 % del principal (valor positivo). */
     fun openingWhipsawMoney(investmentPerSymbol: Double): Double =
         max(0.0, investmentPerSymbol) * OPENING_STOP_PCT / 100.0
 
-    /** % neto sobre lo invertido en el principal si hay latigazo (-2 %). */
-    fun openingWhipsawPct(): Double = -OPENING_STOP_PCT
+    /** % neto sobre lo invertido en el principal si hay latigazo (-2 % con stop 2). */
+    fun openingWhipsawPct(stopPct: Double = OPENING_STOP_PCT): Double = -stopPct
 
     /**
      * Inversión máxima por principal en apertura doble: si las 5 dan latigazo se pierde
@@ -180,6 +183,19 @@ enum class OptionsMode(val label: String) {
     DIRECTIONAL("Direccional · +30/−10")
 }
 
+/** Origen del registro: simulador interno o órdenes en Bybit Demo. */
+enum class OptionsTradeSource(val label: String) {
+    INTERNAL("Simulador interno"),
+    BYBIT_DEMO("Bybit Demo")
+}
+
+/** Sentimiento de noticias del día para un principal (estimado por titulares). */
+enum class NewsSentiment(val label: String) {
+    BULLISH("Alcista"),
+    BEARISH("Bajista"),
+    NEUTRAL("Neutral")
+}
+
 enum class OptionDirection(val label: String) {
     CALL("Call · a la alta"),
     PUT("Put · a la baja"),
@@ -243,8 +259,28 @@ enum class OptionsOutcome(val label: String) {
     TIME_EXIT("Salida por tiempo"),
     STRONG_MOVE("Movimiento fuerte (+10/−2)"),
     WHIPSAW("Latigazo / sin dirección (−2 %)"),
-    THETA_EXIT("Sin movimiento (theta)")
+    THETA_EXIT("Sin movimiento (theta)"),
+    BYBIT_DEMO_ORDER("Órdenes puestas en Bybit Demo")
 }
+
+/**
+ * Características del movimiento del subyacente en la primera hora, guardadas en cada
+ * operación automática para que el piloto aprenda de aciertos y fallos: cambio total
+ * 9:35→10:30 ET, máximo a favor (subida) y en contra (bajada) desde la entrada,
+ * rango de los primeros 5 minutos y el camino resumido en % cada 5 minutos, que
+ * permite re-simular la operación con otros objetivo/stop.
+ */
+data class OpeningMoveFeatures(
+    val underlyingChangePct: Double,
+    /** Mayor subida % desde la entrada durante la primera hora (>= 0). */
+    val maxUpPct: Double,
+    /** Mayor bajada % desde la entrada durante la primera hora (<= 0). */
+    val maxDownPct: Double,
+    /** Rango (máx − mín) de los primeros 5 minutos, en % del precio de entrada. */
+    val first5RangePct: Double,
+    /** % del subyacente vs entrada cada 5 minutos (0, 5, 10, …, 55). */
+    val pathPctEvery5Min: List<Double>
+)
 
 /**
  * Una operación simulada registrada en el diario.
@@ -264,7 +300,16 @@ data class OptionsSimTrade(
     /** True si lo registró el piloto automático de apertura (simulación). */
     val automatic: Boolean = false,
     /** Bitácora del piloto: entrada, salidas por pata y neto. Vacía en registros manuales. */
-    val note: String = ""
+    val note: String = "",
+    /** Características del movimiento para aprender; null en registros viejos/manuales. */
+    val features: OpeningMoveFeatures? = null,
+    /** Objetivo/stop por pata con los que se simuló esta operación. */
+    val targetPct: Double = OptionsPlan.OPENING_TARGET_PCT,
+    val stopPct: Double = OptionsPlan.OPENING_STOP_PCT,
+    /** Sentimiento de noticias de ese principal ese día; null si no se revisó. */
+    val newsSentiment: NewsSentiment? = null,
+    /** Bybit Demo si la operación se puso como orden demo; interno si no. */
+    val source: OptionsTradeSource = OptionsTradeSource.INTERNAL
 ) {
     val resultMoney: Double get() = investment * resultPct / 100.0
     val isWin: Boolean get() = resultPct > 0.0
@@ -304,7 +349,11 @@ object OptionsSimStatsEngine {
         account: Double,
         dayStartMillis: Long
     ): OptionsSimStats {
-        val sorted = trades.sortedBy { it.timestampMillis }
+        // Las órdenes de Bybit Demo se cuentan aparte: no mezclan su neto
+        // (desconocido hasta cerrar) con las estadísticas del simulador.
+        val sorted = trades
+            .filter { it.source != OptionsTradeSource.BYBIT_DEMO }
+            .sortedBy { it.timestampMillis }
         val wins = sorted.count { it.isWin }
         val losses = sorted.count { it.resultPct < 0.0 }
         val net = sorted.sumOf { it.resultMoney }

@@ -228,26 +228,27 @@
 
     <section id="tab-market" class="tab-panel hidden">
       <div class="card">
-        <strong style="display:block;margin-bottom:8px;">Activos vigilados (Referencia simulada)</strong>
+        <strong style="display:block;margin-bottom:8px;">Activos vigilados</strong>
+        <div class="muted" id="price-status" style="margin-bottom:8px;">Cargando precios reales…</div>
         <div class="asset">
           <div class="logo" style="background:#1A2E0E;border:1px solid #76B900;color:#76B900;">NV</div>
           <div style="flex:1"><strong>NVIDIA</strong><div class="muted">NVDA · Semiconductores</div></div>
-          <div style="text-align:right"><div>$148.75</div><div class="up">+2.31%</div></div>
+          <div style="text-align:right"><div id="price-NVDA">$148.75 (ejemplo)</div><div class="up" id="chg-NVDA">+2.31% ejemplo</div></div>
         </div>
         <div class="asset">
           <div class="logo" style="background:#3A0F14;border:1px solid #E31937;color:#E31937;">TS</div>
           <div style="flex:1"><strong>Tesla</strong><div class="muted">TSLA · Automotriz / IA</div></div>
-          <div style="text-align:right"><div>$398.40</div><div class="down">-0.87%</div></div>
+          <div style="text-align:right"><div id="price-TSLA">$398.40 (ejemplo)</div><div class="down" id="chg-TSLA">-0.87% ejemplo</div></div>
         </div>
         <div class="asset">
           <div class="logo" style="background:#F7931A;border-radius:50%;">₿</div>
           <div style="flex:1"><strong>Bitcoin</strong><div class="muted">BTC · Cripto</div></div>
-          <div style="text-align:right"><div>$104,250</div><div class="up">+1.89%</div></div>
+          <div style="text-align:right"><div id="price-BTC">$104,250 (ejemplo)</div><div class="up" id="chg-BTC">+1.89% ejemplo</div></div>
         </div>
         <div class="asset">
           <div class="logo" style="background:#627EEA;border-radius:50%;">Ξ</div>
           <div style="flex:1"><strong>Ethereum</strong><div class="muted">ETH · Cripto</div></div>
-          <div style="text-align:right"><div>$3,280</div><div class="up">+1.42%</div></div>
+          <div style="text-align:right"><div id="price-ETH">$3,280 (ejemplo)</div><div class="up" id="chg-ETH">+1.42% ejemplo</div></div>
         </div>
         <div class="asset">
           <div class="logo" style="background:#0F2B4D;border:1px solid #38BDF8;border-radius:50%;color:#38BDF8;">OR</div>
@@ -331,6 +332,52 @@
       rBox.classList.remove('hidden');
       rBox.innerHTML = '<strong>Coordinador (Ronda 2):</strong> Muro advierte de volatilidad y riesgo de gap; Estela acota invalidez bajo soporte. Recomendación: <em>Vigilar confirmación</em>.';
     });
+
+    // Precios reales: CoinGecko permite CORS; Yahoo suele bloquear el navegador
+    // (sin cabecera CORS / 429), así que NVDA/TSLA quedan como ejemplo si falla.
+    (async function loadLivePrices() {
+      const status = document.getElementById('price-status');
+      let live = [];
+      function show(sym, price, chg, source) {
+        const p = document.getElementById('price-' + sym);
+        const c = document.getElementById('chg-' + sym);
+        if (!p || !(price > 0)) return;
+        p.textContent = '$' + price.toLocaleString('en-US', {maximumFractionDigits: 2});
+        if (c && isFinite(chg)) {
+          c.textContent = (chg >= 0 ? '+' : '') + chg.toFixed(2) + '% · ' + source;
+          c.className = chg >= 0 ? 'up' : 'down';
+        }
+        live.push(sym);
+      }
+      try {
+        const r = await fetch('https://api.coingecko.com/api/v3/simple/price?ids=bitcoin,ethereum&vs_currencies=usd&include_24hr_change=true');
+        if (r.ok) {
+          const j = await r.json();
+          if (j.bitcoin) show('BTC', j.bitcoin.usd, j.bitcoin.usd_24h_change, 'CoinGecko');
+          if (j.ethereum) show('ETH', j.ethereum.usd, j.ethereum.usd_24h_change, 'CoinGecko');
+        }
+      } catch (e) { /* queda ejemplo marcado */ }
+      for (const sym of ['NVDA', 'TSLA']) {
+        for (const host of ['query1.finance.yahoo.com', 'query2.finance.yahoo.com']) {
+          try {
+            const r = await fetch('https://' + host + '/v8/finance/chart/' + sym + '?range=1d&interval=1d');
+            if (!r.ok) continue;
+            const j = await r.json();
+            const meta = j.chart && j.chart.result && j.chart.result[0] && j.chart.result[0].meta;
+            if (meta && meta.regularMarketPrice > 0) {
+              const prev = meta.chartPreviousClose || meta.regularMarketPrice;
+              show(sym, meta.regularMarketPrice, (meta.regularMarketPrice - prev) / prev * 100, 'Yahoo');
+              break;
+            }
+          } catch (e) { /* CORS/bloqueo: queda ejemplo marcado */ }
+        }
+      }
+      if (status) {
+        status.textContent = live.length
+          ? 'Precios reales: ' + live.join(', ') + ' · el resto es ejemplo (Yahoo bloquea el navegador).'
+          : 'Sin precios reales (red o bloqueo): todo lo mostrado es ejemplo.';
+      }
+    })();
 
     // Calculadora apertura doble +10/-2 (simulación): inversión por principal,
     // mitad call / mitad put, en las 5 principales a la vez.

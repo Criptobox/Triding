@@ -56,6 +56,7 @@ import com.example.data.model.AgentId
 import com.example.data.model.GlobalIndexQuote
 import com.example.data.model.MarketSegment
 import com.example.data.model.UpdateCheckState
+import com.example.data.remote.LiveQuote
 import com.example.data.seed.MarketSeedData
 import com.example.notifications.AlertNotificationHelper
 import com.example.ui.components.AgentAvatar
@@ -67,6 +68,7 @@ import com.example.ui.components.SectionLogoBadge
 import com.example.ui.components.SimulationBadge
 import com.example.ui.components.SparklineChart
 import com.example.ui.components.formatSignedPct
+import com.example.ui.components.formatQuoteTime
 import com.example.ui.components.formatUsdExact
 import com.example.ui.theme.AmberPrimary
 import com.example.ui.theme.CoralBear
@@ -99,7 +101,9 @@ fun DashboardScreen(
     onOpenSettings: () -> Unit,
     activeCouncilAgent: AgentId? = null,
     councilLoading: Boolean = false,
-    onScanAlerts: (android.content.Context) -> Int = { 0 }
+    onScanAlerts: (android.content.Context) -> Int = { 0 },
+    liveQuotes: Map<String, LiveQuote> = emptyMap(),
+    livePricesError: String? = null
 ) {
     val context = LocalContext.current
     val notifLauncher = rememberLauncherForActivityResult(
@@ -313,11 +317,20 @@ fun DashboardScreen(
                         maxLines = 1
                     )
                     Text(
-                        text = "Simulación",
+                        text = if (liveQuotes.isEmpty()) "Ejemplo · sin conexión"
+                        else "BTC real · índices ejemplo",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         softWrap = false
+                    )
+                }
+                if (livePricesError != null) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = livePricesError,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = CoralBear
                     )
                 }
                 Spacer(modifier = Modifier.height(10.dp))
@@ -328,7 +341,10 @@ fun DashboardScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     globalIndices.forEach { quote ->
-                        val color = if (quote.changePct >= 0) EmeraldBull else CoralBear
+                        // BTC con precio real si cargó; S&P/NASDAQ quedan ejemplo marcado.
+                        val btcLive = if (quote.name == "BTC") liveQuotes["BTC"] else null
+                        val shownChange = btcLive?.changePct ?: quote.changePct
+                        val color = if (shownChange >= 0) EmeraldBull else CoralBear
                         Column(
                             modifier = Modifier
                                 .weight(1f)
@@ -348,7 +364,8 @@ fun DashboardScreen(
                             )
                             Spacer(modifier = Modifier.height(3.dp))
                             Text(
-                                text = quote.value,
+                                text = if (btcLive != null) formatUsdExact(btcLive.price)
+                                else quote.value,
                                 style = MaterialTheme.typography.labelLarge.copy(
                                     fontFamily = JetBrainsMonoFamily,
                                     fontSize = 12.sp
@@ -360,7 +377,12 @@ fun DashboardScreen(
                             )
                             Spacer(modifier = Modifier.height(2.dp))
                             Text(
-                                text = formatSignedPct(quote.changePct),
+                                text = formatSignedPct(shownChange) +
+                                    if (btcLive != null) {
+                                        " · CoinGecko " + formatQuoteTime(btcLive.fetchedAtMillis)
+                                    } else {
+                                        " · ejemplo"
+                                    },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = color,
                                 maxLines = 1,

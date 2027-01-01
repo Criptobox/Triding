@@ -25,6 +25,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Radar
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.ShowChart
 import androidx.compose.material.icons.filled.Star
@@ -52,9 +53,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.model.AssetCategory
 import com.example.data.model.MarketAsset
+import com.example.data.remote.LiveQuote
+import com.example.domain.selectDisplayPrice
 import com.example.ui.components.AssetBrandLogo
 import com.example.ui.components.ChangeBadge
 import com.example.ui.components.ObsidianCard
+import com.example.ui.components.PriceSourceLabel
+import com.example.ui.components.formatQuoteTime
 import com.example.ui.components.SectionLogoBadge
 import com.example.ui.components.SimulationBadge
 import com.example.ui.components.SparklineChart
@@ -81,7 +86,12 @@ fun ExplorerScreen(
     onAssetClick: (String) -> Unit,
     onToggleFavorite: (String) -> Unit,
     onOpenOpportunities: () -> Unit,
-    onOpenRadar: () -> Unit
+    onOpenRadar: () -> Unit,
+    liveQuotes: Map<String, LiveQuote> = emptyMap(),
+    livePricesLoading: Boolean = false,
+    livePricesError: String? = null,
+    livePricesUpdatedAtMillis: Long? = null,
+    onRefreshLivePrices: () -> Unit = {}
 ) {
     var query by remember { mutableStateOf("") }
     var filter by remember { mutableStateOf(ExplorerFilter.ALL) }
@@ -135,7 +145,14 @@ fun ExplorerScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "Precios de referencia simulados",
+                            text = when {
+                                livePricesLoading && liveQuotes.isEmpty() ->
+                                    "Cargando precios reales…"
+                                liveQuotes.isNotEmpty() && livePricesUpdatedAtMillis != null ->
+                                    "Precios reales · actualizado " +
+                                        formatQuoteTime(livePricesUpdatedAtMillis)
+                                else -> "Sin precios reales todavía"
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -144,7 +161,24 @@ fun ExplorerScreen(
                     }
                 }
                 Spacer(modifier = Modifier.width(8.dp))
+                IconButton(onClick = onRefreshLivePrices) {
+                    Icon(
+                        imageVector = Icons.Default.Refresh,
+                        contentDescription = "Actualizar precios reales",
+                        tint = AmberPrimary
+                    )
+                }
                 SimulationBadge()
+            }
+        }
+
+        if (livePricesError != null) {
+            item {
+                Text(
+                    text = livePricesError,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = CoralBear
+                )
             }
         }
 
@@ -283,7 +317,11 @@ fun ExplorerScreen(
         // Responsive overflow-proof Asset Cards (Mockup #2)
         items(filteredAssets, key = { it.symbol }) { asset ->
             val isFav = asset.symbol in favoriteSymbols
-            val lineColor = if (asset.changePct >= 0) EmeraldBull else CoralBear
+            val liveQuote = liveQuotes[asset.symbol]
+            val display = selectDisplayPrice(
+                asset.symbol, asset.price, asset.changePct, liveQuote
+            )
+            val lineColor = if (display.changePct >= 0) EmeraldBull else CoralBear
             ObsidianCard(
                 onClick = { onAssetClick(asset.symbol) },
                 contentPadding = 12.dp,
@@ -331,7 +369,7 @@ fun ExplorerScreen(
                             Spacer(modifier = Modifier.width(8.dp))
                             Column(horizontalAlignment = Alignment.End) {
                                 Text(
-                                    text = formatUsd(asset.price),
+                                    text = formatUsd(display.price),
                                     style = MaterialTheme.typography.titleSmall,
                                     fontFamily = JetBrainsMonoFamily,
                                     color = MaterialTheme.colorScheme.onBackground,
@@ -339,7 +377,9 @@ fun ExplorerScreen(
                                     softWrap = false
                                 )
                                 Spacer(modifier = Modifier.height(2.dp))
-                                ChangeBadge(changePct = asset.changePct)
+                                ChangeBadge(changePct = display.changePct)
+                                Spacer(modifier = Modifier.height(2.dp))
+                                PriceSourceLabel(display = display, liveQuote = liveQuote)
                             }
                             IconButton(
                                 onClick = { onToggleFavorite(asset.symbol) }

@@ -74,6 +74,8 @@ import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.model.AgentId
 import com.example.data.model.MarketSegment
+import com.example.data.remote.LiveQuote
+import com.example.domain.DisplayPrice
 import com.example.ui.theme.AgentAColor
 import com.example.ui.theme.AgentEColor
 import com.example.ui.theme.AgentMColor
@@ -441,6 +443,37 @@ fun ChangeBadge(
             softWrap = false
         )
     }
+}
+
+/** Hora local HH:mm de una cotización, para la etiqueta de fuente. */
+fun formatQuoteTime(millis: Long): String =
+    java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault())
+        .format(java.util.Date(millis))
+
+/**
+ * Etiqueta de origen del precio: «Yahoo · 10:32» si es real en vivo, o
+ * «Ejemplo · sin conexión» si es el precio semilla. Nunca mezcla ambos.
+ */
+@Composable
+fun PriceSourceLabel(
+    display: DisplayPrice,
+    liveQuote: LiveQuote?,
+    modifier: Modifier = Modifier
+) {
+    val text = if (display.isLive && liveQuote != null) {
+        "${display.sourceLabel} · ${formatQuoteTime(liveQuote.fetchedAtMillis)}"
+    } else {
+        display.sourceLabel
+    }
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelSmall,
+        color = if (display.isLive) EmeraldBull
+        else MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = 1,
+        softWrap = false,
+        modifier = modifier
+    )
 }
 
 @Composable

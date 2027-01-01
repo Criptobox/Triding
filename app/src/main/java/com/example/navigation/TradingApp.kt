@@ -102,6 +102,10 @@ fun TradingApp(
     val scenarioHorizon by viewModel.scenarioHorizonDays.collectAsStateWithLifecycle()
     val scenarioReport by viewModel.scenarioReport.collectAsStateWithLifecycle()
     val lastOrderFeedback by viewModel.lastOrderFeedback.collectAsStateWithLifecycle()
+    val liveQuotes by viewModel.liveQuotes.collectAsStateWithLifecycle()
+    val livePricesLoading by viewModel.livePricesLoading.collectAsStateWithLifecycle()
+    val livePricesError by viewModel.livePricesError.collectAsStateWithLifecycle()
+    val livePricesUpdatedAtMillis by viewModel.livePricesUpdatedAtMillis.collectAsStateWithLifecycle()
 
     val favoriteSymbols = watchlist.map { it.symbol }.toSet()
 
@@ -160,7 +164,9 @@ fun TradingApp(
                         onOpenSettings = { navigateTab(NavRoutes.SETTINGS) },
                         activeCouncilAgent = activeCouncilAgent,
                         councilLoading = councilLoading,
-                        onScanAlerts = viewModel::scanAndPostAlerts
+                        onScanAlerts = viewModel::scanAndPostAlerts,
+                        liveQuotes = liveQuotes,
+                        livePricesError = livePricesError
                     )
                 }
 
@@ -174,7 +180,12 @@ fun TradingApp(
                         },
                         onToggleFavorite = viewModel::toggleWatchlist,
                         onOpenOpportunities = { navController.navigate(NavRoutes.OPPORTUNITIES) },
-                        onOpenRadar = { navController.navigate(NavRoutes.RADAR) }
+                        onOpenRadar = { navController.navigate(NavRoutes.RADAR) },
+                        liveQuotes = liveQuotes,
+                        livePricesLoading = livePricesLoading,
+                        livePricesError = livePricesError,
+                        livePricesUpdatedAtMillis = livePricesUpdatedAtMillis,
+                        onRefreshLivePrices = { viewModel.refreshLivePrices(forceRefresh = true) }
                     )
                 }
 
@@ -217,7 +228,8 @@ fun TradingApp(
 
                 composable(NavRoutes.OPTIONS_SIM) {
                     OptionsSimScreen(
-                        onBack = { navController.popBackStack() }
+                        onBack = { navController.popBackStack() },
+                        liveQuotes = liveQuotes
                     )
                 }
 
@@ -288,7 +300,8 @@ fun TradingApp(
                             viewModel.selectAsset(symbol)
                             navController.navigate(NavRoutes.PAPER_TRADING)
                         },
-                        onBack = { navController.popBackStack() }
+                        onBack = { navController.popBackStack() },
+                        liveQuote = liveQuotes[symbol]
                     )
                 }
 
@@ -335,7 +348,8 @@ fun TradingApp(
                         onClosePosition = viewModel::closePaperPosition,
                         onToggleTradingPaused = viewModel::toggleTradingPaused,
                         onClearFeedback = viewModel::clearOrderFeedback,
-                        onBack = { navController.popBackStack() }
+                        onBack = { navController.popBackStack() },
+                        liveQuotes = liveQuotes
                     )
                 }
 

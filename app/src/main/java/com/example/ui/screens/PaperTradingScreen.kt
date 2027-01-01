@@ -49,10 +49,13 @@ import com.example.data.local.PaperPositionEntity
 import com.example.data.model.MarketAsset
 import com.example.data.model.RiskCheckResult
 import com.example.data.model.RiskLimits
+import com.example.data.remote.LiveQuote
 import com.example.data.seed.MarketSeedData
+import com.example.domain.selectDisplayPrice
 import com.example.ui.components.AssetBrandLogo
 import com.example.ui.components.ChangeBadge
 import com.example.ui.components.ObsidianCard
+import com.example.ui.components.PriceSourceLabel
 import com.example.ui.components.SectionLogoBadge
 import com.example.ui.components.SimulationBadge
 import com.example.ui.components.StatusPill
@@ -82,7 +85,8 @@ fun PaperTradingScreen(
     onClosePosition: (String) -> Unit,
     onToggleTradingPaused: () -> Unit,
     onClearFeedback: () -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    liveQuotes: Map<String, LiveQuote> = emptyMap()
 ) {
     var showOrdersTab by remember { mutableStateOf(false) }
     var riskUsd by remember { mutableDoubleStateOf(150.0) }
@@ -282,8 +286,12 @@ fun PaperTradingScreen(
                 // Active Positions
                 items(positions, key = { it.symbol }) { pos ->
                     val current = MarketSeedData.assetBySymbol(pos.symbol)
-                    val mktValue = pos.quantity * current.price
-                    val pnlPct = if (pos.avgEntryPrice > 0) ((current.price - pos.avgEntryPrice) / pos.avgEntryPrice) * 100.0 else 0.0
+                    val liveQuote = liveQuotes[pos.symbol]
+                    val display = selectDisplayPrice(
+                        pos.symbol, current.price, current.changePct, liveQuote
+                    )
+                    val mktValue = pos.quantity * display.price
+                    val pnlPct = if (pos.avgEntryPrice > 0) ((display.price - pos.avgEntryPrice) / pos.avgEntryPrice) * 100.0 else 0.0
                     ObsidianCard {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -318,6 +326,7 @@ fun PaperTradingScreen(
                                     softWrap = false
                                 )
                                 ChangeBadge(changePct = pnlPct)
+                                PriceSourceLabel(display = display, liveQuote = liveQuote)
                             }
                         }
                         Spacer(modifier = Modifier.height(8.dp))

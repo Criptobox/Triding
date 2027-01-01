@@ -73,6 +73,15 @@ class TradingViewModel(application: Application) : AndroidViewModel(application)
     private val _liveQuotes = MutableStateFlow<Map<String, LiveQuote>>(emptyMap())
     val liveQuotes: StateFlow<Map<String, LiveQuote>> = _liveQuotes.asStateFlow()
 
+    private val _livePricesLoading = MutableStateFlow(false)
+    val livePricesLoading: StateFlow<Boolean> = _livePricesLoading.asStateFlow()
+
+    private val _livePricesError = MutableStateFlow<String?>(null)
+    val livePricesError: StateFlow<String?> = _livePricesError.asStateFlow()
+
+    private val _livePricesUpdatedAtMillis = MutableStateFlow<Long?>(null)
+    val livePricesUpdatedAtMillis: StateFlow<Long?> = _livePricesUpdatedAtMillis.asStateFlow()
+
     val assets: List<MarketAsset> = MarketSeedData.assets
     val globalIndices: List<GlobalIndexQuote> = MarketSeedData.globalIndices
     val allNews: List<NewsItem> = MarketSeedData.newsItems
@@ -218,6 +227,13 @@ class TradingViewModel(application: Application) : AndroidViewModel(application)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), DashboardSummary())
 
     init {
+        // Precios reales al abrir y refresco cada 60 s mientras la app esté abierta.
+        viewModelScope.launch {
+            while (true) {
+                refreshLivePrices()
+                delay(60_000L)
+            }
+        }
         viewModelScope.launch {
             seedDatabaseIfEmpty()
             refreshCouncil(_selectedSymbol.value)
@@ -359,11 +375,29 @@ class TradingViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun refreshLivePrices(forceRefresh: Boolean = false) {
+        if (_livePricesLoading.value) return
         viewModelScope.launch {
-            val symbols = assets.map { it.symbol }
-            val fetched = marketDataService.fetchLiveQuotes(symbols, forceRefresh = forceRefresh)
-            if (fetched.isNotEmpty()) {
-                _liveQuotes.value = _liveQuotes.value + fetched
+            _livePricesLoading.value = true
+            try {
+                val symbols = assets.map { it.symbol }
+                val result = marketDataService.fetchLiveQuotes(symbols, forceRefresh = forceRefresh)
+                if (result.quotes.isNotEmpty()) {
+                    // Conserva el último precio real de los símbolos que fallaron.
+                    _liveQuotes.value = _liveQuotes.value + result.quotes
+                    _livePricesUpdatedAtMillis.value =
+                        result.quotes.values.maxOf { it.fetchedAtMillis }
+                }
+                _livePricesError.value = if (result.errors.isEmpty()) {
+                    null
+                } else {
+                    "Sin precio real en ${result.errors.size} símbolo(s): " +
+                        result.errors.take(2).joinToString(" · ")
+                }
+            } catch (e: Exception) {
+                _livePricesError.value =
+                    "No se pudieron cargar precios reales: ${e.message ?: "error de red"}"
+            } finally {
+                _livePricesLoading.value = false
             }
         }
     }

@@ -48,11 +48,14 @@ import com.example.data.model.CandlePoint
 import com.example.data.model.MarketAsset
 import com.example.data.model.NewsItem
 import com.example.data.model.Timeframe
+import com.example.data.remote.LiveQuote
 import com.example.data.seed.MarketSeedData
+import com.example.domain.selectDisplayPrice
 import com.example.ui.components.AssetBrandLogo
 import com.example.ui.components.CandlestickChart
 import com.example.ui.components.ChangeBadge
 import com.example.ui.components.ObsidianCard
+import com.example.ui.components.PriceSourceLabel
 import com.example.ui.components.SimulationBadge
 import com.example.ui.components.SubScreenHeader
 import com.example.ui.components.formatUsdExact
@@ -76,8 +79,10 @@ fun AssetDetailScreen(
     onOpenScenarios: () -> Unit,
     onOpenNews: () -> Unit,
     onOpenPaperOrder: () -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    liveQuote: LiveQuote? = null
 ) {
+    val display = selectDisplayPrice(asset.symbol, asset.price, asset.changePct, liveQuote)
     val candles = remember(asset.symbol, timeframe) {
         MarketSeedData.generateCandles(asset, timeframe)
     }
@@ -86,7 +91,7 @@ fun AssetDetailScreen(
     Column(modifier = Modifier.fillMaxSize()) {
         SubScreenHeader(
             title = asset.name,
-            subtitle = "${asset.symbol} · ${asset.updatedAt}",
+            subtitle = "${asset.symbol} · " + if (display.isLive) "precio real" else asset.updatedAt,
             onBack = onBack,
             leadingLogo = {
                 AssetBrandLogo(symbol = asset.symbol, size = 34.dp)
@@ -116,15 +121,19 @@ fun AssetDetailScreen(
                 ) {
                     Column {
                         Text(
-                            text = formatUsdExact(asset.price),
+                            text = formatUsdExact(display.price),
                             style = NumericDisplayStyle,
                             color = MaterialTheme.colorScheme.onBackground
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            ChangeBadge(changePct = asset.changePct)
+                            ChangeBadge(changePct = display.changePct)
                             Spacer(modifier = Modifier.width(8.dp))
-                            SimulationBadge(label = "SIMULADO")
+                            PriceSourceLabel(display = display, liveQuote = liveQuote)
+                            if (!display.isLive) {
+                                Spacer(modifier = Modifier.width(8.dp))
+                                SimulationBadge(label = "SIMULADO")
+                            }
                         }
                     }
                     Column(horizontalAlignment = Alignment.End) {
