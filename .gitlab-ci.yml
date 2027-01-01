@@ -1,15 +1,15 @@
 # Pipeline de CI/CD para JiHu (GitLab CN - https://jihulab.com)
 # Construye automáticamente el APK de Trading Intel y publica un Release al crear un tag vX.Y.Z
 
-image: eclipse-temurin:17-jdk
+image: eclipse-temurin:21-jdk
 
 stages:
   - build
   - release
 
 variables:
-  ANDROID_COMPILE_SDK: "37"
-  ANDROID_BUILD_TOOLS: "36.0.0"
+  ANDROID_COMPILE_SDK: "37.0"
+  ANDROID_BUILD_TOOLS: "37.0.0"
   ANDROID_SDK_ROOT: "$CI_PROJECT_DIR/.android-sdk"
   GRADLE_USER_HOME: "$CI_PROJECT_DIR/.gradle"
 
@@ -31,7 +31,9 @@ build_apk:
     - unzip -q cmdtools.zip -d "$ANDROID_SDK_ROOT/cmdline-tools"
     - mv "$ANDROID_SDK_ROOT/cmdline-tools/cmdline-tools" "$ANDROID_SDK_ROOT/cmdline-tools/latest"
     - yes | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
-    - "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "platforms;android-${ANDROID_COMPILE_SDK}" "build-tools;${ANDROID_BUILD_TOOLS}" "platform-tools"
+    - |
+      "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "platforms;android-${ANDROID_COMPILE_SDK}" "build-tools;${ANDROID_BUILD_TOOLS}" "platform-tools" || \
+      "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37" "build-tools;36.0.0" "platform-tools"
     - chmod +x ./gradlew
   script:
     # Para firmar release con tu keystore en JiHu CI/CD Variables:
@@ -42,6 +44,9 @@ build_apk:
         ./gradlew :app:assembleRelease
         APK_PATH="app/build/outputs/apk/release/app-release.apk"
       else
+        if [ -f debug.keystore.base64 ]; then
+          base64 -d debug.keystore.base64 > debug.keystore
+        fi
         ./gradlew :app:assembleDebug
         APK_PATH="app/build/outputs/apk/debug/app-debug.apk"
       fi

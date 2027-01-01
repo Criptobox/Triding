@@ -12,10 +12,11 @@ Aplicación educativa de inteligencia de mercados multiagente y simulación de o
 ## Cómo subir y publicar en GitHub
 
 1. Desde AI Studio pulsa el botón de **GitHub** (o sube este repositorio con `git push origin main`).
-2. En GitHub, ve a **Settings → Pages → Build and deployment** y selecciona **GitHub Actions**.
-3. Cada push a `main` publicará automáticamente la **PWA** en:
+2. En GitHub, asegúrate de que el repositorio sea **Público** (o tener GitHub Pro) y ve a **Settings → Pages → Build and deployment → Source: GitHub Actions**.
+3. En **Settings → Actions → General → Workflow permissions**, selecciona **Read and write permissions**.
+4. Cada push a `main` publicará automáticamente la **PWA** en:
    `https://<tu-usuario>.github.io/<tu-repositorio>/`
-4. Para publicar una nueva versión del **APK**:
+5. Para publicar una nueva versión del **APK**:
    ```bash
    git tag v1.0.1
    git push origin v1.0.1
