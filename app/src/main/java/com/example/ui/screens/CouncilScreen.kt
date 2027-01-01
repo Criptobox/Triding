@@ -27,10 +27,11 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Analytics
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
-import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Forum
@@ -45,7 +46,10 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -63,6 +67,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.model.AgentId
+import com.example.data.model.CouncilChatMessage
 import com.example.data.model.CouncilReport
 import com.example.data.model.DecisionVerdict
 import com.example.data.model.MarketAsset
@@ -100,9 +105,15 @@ fun CouncilScreen(
     onSelectAsset: (String) -> Unit,
     onRefreshCouncil: () -> Unit,
     onOpenScenarios: () -> Unit,
-    onOpenNews: () -> Unit
+    onOpenNews: () -> Unit,
+    chatMessages: List<CouncilChatMessage> = emptyList(),
+    isAskingChat: Boolean = false,
+    onAskQuestion: ((String) -> Unit)? = null
 ) {
-    var expandedAgents by remember { mutableStateOf(setOf<AgentId>()) }
+    // Expandir Atlas (Cuantitativo) por defecto para mostrar datos clave al entrar
+    var expandedAgents by remember { mutableStateOf(setOf(AgentId.A)) }
+    var questionText by remember { mutableStateOf("") }
+    val allExpanded = expandedAgents.size == AgentId.entries.size
 
     LazyColumn(
         modifier = Modifier
@@ -131,7 +142,7 @@ fun CouncilScreen(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = if (isLoading) stageLabel.ifBlank { "Orquestando N → A → M → E…" } else "Consejo $selectedSymbol · Secuencial",
+                        text = if (isLoading) stageLabel.ifBlank { "Orquestando N → A → M → E…" } else "Consejo $selectedSymbol · ${report?.engineSource ?: "Motor Local"}",
                         style = MaterialTheme.typography.bodySmall,
                         color = if (isLoading) AmberPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -159,15 +170,17 @@ fun CouncilScreen(
             }
         }
 
-        // Firebase notice banner
-        item {
-            FirebaseNoticeBanner(
-                text = stringResource(R.string.notice_ai_firebase),
-                modifier = Modifier.testTag("firebase_ai_notice")
-            )
+        // Mostrar aviso solo cuando no se está usando Gemini IA externo
+        if (report == null || report.requiresFirebaseNotice) {
+            item {
+                FirebaseNoticeBanner(
+                    text = stringResource(R.string.notice_ai_firebase),
+                    modifier = Modifier.testTag("firebase_ai_notice")
+                )
+            }
         }
 
-        // Ticker chips with official-style AssetBrandLogo
+        // Ticker chips: todos los activos disponibles (antes truncado a 8)
         item {
             Row(
                 modifier = Modifier
@@ -175,7 +188,7 @@ fun CouncilScreen(
                     .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                assets.take(8).forEach { asset ->
+                assets.forEach { asset ->
                     val selected = asset.symbol == selectedSymbol
                     Row(
                         modifier = Modifier
@@ -235,17 +248,38 @@ fun CouncilScreen(
                         .clip(RoundedCornerShape(3.dp))
                 )
                 Spacer(modifier = Modifier.height(6.dp))
-                Text(
-                    text = if (isLoading) {
-                        stageLabel.ifBlank { "Ejecutando secuencia N → A → M → E → Coordinador…" }
-                    } else {
-                        "Secuencia N → A → M → E completada. Toca recargar para repetir."
-                    },
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (isLoading) AmberPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (isLoading) {
+                            stageLabel.ifBlank { "Ejecutando secuencia N → A → M → E…" }
+                        } else {
+                            "Secuencia N → A → M → E completada"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (isLoading) AmberPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (!isLoading && report != null) {
+                        TextButton(
+                            onClick = {
+                                expandedAgents = if (allExpanded) emptySet() else AgentId.entries.toSet()
+                            },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                text = if (allExpanded) "Contraer todo" else "Expandir todo",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = AmberPrimary
+                            )
+                        }
+                    }
+                }
             }
         }
 
@@ -288,7 +322,7 @@ fun CouncilScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = "${op.agentId.displayName} · ${op.agentId.roleTitle}",
+                                text = "${op.agentId.displayName} · ${op.agentId.roleTitle} · Conf. ${op.confidenceScore}%",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = accent,
                                 maxLines = 1,
@@ -335,6 +369,32 @@ fun CouncilScreen(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
+                            if (op.reasoningSteps.isNotEmpty()) {
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(ObsidianSurfaceElevated)
+                                        .border(1.dp, ObsidianBorder, RoundedCornerShape(10.dp))
+                                        .padding(10.dp)
+                                ) {
+                                    Text(
+                                        text = "Razonamiento paso a paso",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = accent,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    op.reasoningSteps.forEach { step ->
+                                        Text(
+                                            text = step,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
                             Spacer(modifier = Modifier.height(8.dp))
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -361,7 +421,7 @@ fun CouncilScreen(
                 }
             }
 
-            // Coordinador Conclusión with live synthesis pulse
+            // Coordinador Conclusión with live synthesis pulse & confidence score
             item {
                 val (vColor, vBg) = when (report.verdict) {
                     DecisionVerdict.SIMULATE -> EmeraldBull to EmeraldContainer
@@ -393,14 +453,22 @@ fun CouncilScreen(
                             BrandLogoMark(size = 28.dp)
                         }
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = if (coordinatorActive) "Coordinador sintetizando…" else "Coordinador",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.onBackground,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (coordinatorActive) "Coordinador sintetizando…" else "Coordinador · Conf. ${report.confidenceScore}%",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onBackground,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = report.engineSource,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = AmberPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                         Spacer(modifier = Modifier.width(8.dp))
                         StatusPill(
                             text = report.verdict.label,
@@ -414,6 +482,14 @@ fun CouncilScreen(
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurface
                     )
+                    if (report.reasoningSummary.isNotBlank()) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = "Síntesis lógica: ${report.reasoningSummary}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                     if (report.contradictions.isNotEmpty()) {
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(
@@ -435,6 +511,92 @@ fun CouncilScreen(
                         style = MaterialTheme.typography.labelSmall,
                         color = SlateBlueInfo
                     )
+                }
+            }
+        }
+
+        // Interactive AI Q&A Card
+        if (onAskQuestion != null) {
+            item {
+                ObsidianCard(borderColor = SlateBlueInfo.copy(alpha = 0.45f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Default.AutoAwesome,
+                            contentDescription = null,
+                            tint = AmberPrimary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Preguntar al Consejo ($selectedSymbol)",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onBackground
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    chatMessages.forEach { msg ->
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 4.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (msg.isUser) AmberContainer else ObsidianSurfaceElevated)
+                                .padding(10.dp)
+                        ) {
+                            Text(
+                                text = if (msg.isUser) "Tú · ${msg.timestampLabel}" else "${msg.engineLabel.ifBlank { "Consejo IA" }} · ${msg.timestampLabel}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (msg.isUser) AmberPrimary else SlateBlueInfo,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = msg.text,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = questionText,
+                            onValueChange = { questionText = it },
+                            placeholder = { Text("Ej: ¿Qué pasa si cae bajo soporte?", style = MaterialTheme.typography.bodySmall) },
+                            singleLine = true,
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = AmberPrimary,
+                                unfocusedBorderColor = ObsidianBorder
+                            ),
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(
+                            onClick = {
+                                if (questionText.isNotBlank() && !isAskingChat) {
+                                    onAskQuestion(questionText)
+                                    questionText = ""
+                                }
+                            }
+                        ) {
+                            if (isAskingChat) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    color = AmberPrimary,
+                                    strokeWidth = 2.dp
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.Send,
+                                    contentDescription = "Enviar pregunta al consejo",
+                                    tint = AmberPrimary
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }

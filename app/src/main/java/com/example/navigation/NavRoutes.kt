@@ -15,6 +15,7 @@ object NavRoutes {
     const val PAPER_TRADING = "paper_trading"
     const val HISTORY = "history"
     const val RADAR = "radar"
+    const val OPTIONS_SIM = "options_sim"
 
     fun assetDetail(symbol: String) = "asset_detail/$symbol"
 }

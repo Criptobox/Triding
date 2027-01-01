@@ -6,7 +6,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.BuildConfig
 import com.example.data.ai.AgentAiRepository
-import com.example.data.ai.PlaceholderAgentAiRepository
+import com.example.data.ai.GeminiReasoningAiRepository
 import com.example.data.local.PaperOrderEntity
 import com.example.data.local.PaperPositionEntity
 import com.example.data.local.PreferencesRepository
@@ -15,6 +15,9 @@ import com.example.data.local.RiskAuditEntity
 import com.example.data.local.TradingDatabase
 import com.example.data.local.WatchlistEntity
 import com.example.data.model.AgentId
+import com.example.data.model.AiModelStatus
+import com.example.data.model.AiProviderConfig
+import com.example.data.model.CouncilChatMessage
 import com.example.data.model.CouncilReport
 import com.example.data.model.GlobalIndexQuote
 import com.example.data.model.JiHuConfig
@@ -30,6 +33,8 @@ import com.example.data.model.StrategyType
 import com.example.data.model.Timeframe
 import com.example.data.model.UpdateCheckState
 import com.example.data.remote.JiHuUpdateService
+import com.example.data.remote.LiveQuote
+import com.example.data.remote.MarketDataService
 import com.example.data.seed.MarketSeedData
 import com.example.domain.QuantEngine
 import com.example.notifications.AlertNotificationHelper
@@ -62,8 +67,11 @@ class TradingViewModel(application: Application) : AndroidViewModel(application)
     private val database = TradingDatabase.getInstance(application)
     private val dao = database.tradingDao()
     private val prefs = PreferencesRepository(application)
-    private val aiRepository: AgentAiRepository = PlaceholderAgentAiRepository()
     private val jiHuService = JiHuUpdateService()
+    private val marketDataService = MarketDataService()
+
+    private val _liveQuotes = MutableStateFlow<Map<String, LiveQuote>>(emptyMap())
+    val liveQuotes: StateFlow<Map<String, LiveQuote>> = _liveQuotes.asStateFlow()
 
     val assets: List<MarketAsset> = MarketSeedData.assets
     val globalIndices: List<GlobalIndexQuote> = MarketSeedData.globalIndices
@@ -83,6 +91,13 @@ class TradingViewModel(application: Application) : AndroidViewModel(application)
 
     val jiHuConfig: StateFlow<JiHuConfig> = prefs.jiHuConfig
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), JiHuConfig())
+
+    val aiConfig: StateFlow<AiProviderConfig> = prefs.aiConfig
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AiProviderConfig())
+
+    private val aiRepository: AgentAiRepository = GeminiReasoningAiRepository(
+        configProvider = { aiConfig.value }
+    )
 
     val positions: StateFlow<List<PaperPositionEntity>> = dao.observePositions()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -110,6 +125,24 @@ class TradingViewModel(application: Application) : AndroidViewModel(application)
 
     private val _councilLoading = MutableStateFlow(false)
     val councilLoading: StateFlow<Boolean> = _councilLoading.asStateFlow()
+
+    private val _councilChat = MutableStateFlow<List<CouncilChatMessage>>(emptyList())
+    val councilChat: StateFlow<List<CouncilChatMessage>> = _councilChat.asStateFlow()
+
+    private val _councilAsking = MutableStateFlow(false)
+    val councilAsking: StateFlow<Boolean> = _councilAsking.asStateFlow()
+
+    private val _aiModelsLoading = MutableStateFlow(false)
+    val aiModelsLoading: StateFlow<Boolean> = _aiModelsLoading.asStateFlow()
+
+    private val _aiProbeRunning = MutableStateFlow(false)
+    val aiProbeRunning: StateFlow<Boolean> = _aiProbeRunning.asStateFlow()
+
+    private val _aiModelStatuses = MutableStateFlow<List<AiModelStatus>>(emptyList())
+    val aiModelStatuses: StateFlow<List<AiModelStatus>> = _aiModelStatuses.asStateFlow()
+
+    private val _aiStatusMessage = MutableStateFlow<String?>(null)
+    val aiStatusMessage: StateFlow<String?> = _aiStatusMessage.asStateFlow()
 
     private val _activeCouncilAgent = MutableStateFlow<AgentId?>(null)
     val activeCouncilAgent: StateFlow<AgentId?> = _activeCouncilAgent.asStateFlow()
@@ -151,10 +184,11 @@ class TradingViewModel(application: Application) : AndroidViewModel(application)
 
     val dashboardSummary: StateFlow<DashboardSummary> = combine(
         positions,
+        orders,
         riskLimits,
         activeSegment,
         noOpportunityMode
-    ) { posList, limits, segment, noOpp ->
+    ) { posList, ordList, limits, segment, noOpp ->
         val segPositions = posList.filter { it.segment == segment.name }
         val exposureVal = segPositions.sumOf { pos ->
             val currentPrice = MarketSeedData.assetBySymbol(pos.symbol).price
@@ -165,11 +199,11 @@ class TradingViewModel(application: Application) : AndroidViewModel(application)
             val currentPrice = MarketSeedData.assetBySymbol(pos.symbol).price
             (currentPrice - pos.avgEntryPrice) * pos.quantity
         }
-        val portfolioVal = if (segment == MarketSegment.STOCKS) {
-            baseCash + unrealizedPnl + 2417.15 // Historical simulated equity gain for continuity
-        } else {
-            baseCash + unrealizedPnl
-        }
+        val feesPaid = ordList
+            .filter { it.segment == segment.name && it.status == "FILLED_SIM" }
+            .sumOf { it.feesPaid }
+
+        val portfolioVal = (baseCash + unrealizedPnl - feesPaid).coerceAtLeast(0.0)
         val returnPct = if (baseCash > 0) ((portfolioVal - baseCash) / baseCash) * 100.0 else 0.0
         val expPct = if (portfolioVal > 0) (exposureVal / portfolioVal) * 100.0 else 0.0
         val opps = if (noOpp) 0 else assets.count { it.category.segment == segment && it.opportunityScore >= 85 }
@@ -241,6 +275,7 @@ class TradingViewModel(application: Application) : AndroidViewModel(application)
 
     fun selectAsset(symbol: String) {
         _selectedSymbol.value = symbol
+        _councilChat.value = emptyList()
         refreshCouncil(symbol)
         runSimulation(symbol, _selectedStrategy.value)
         recalculateScenarios(symbol, _scenarioHorizonDays.value)
@@ -248,6 +283,89 @@ class TradingViewModel(application: Application) : AndroidViewModel(application)
 
     fun selectTimeframe(timeframe: Timeframe) {
         _selectedTimeframe.value = timeframe
+    }
+
+    fun updateAiConfig(config: AiProviderConfig) {
+        viewModelScope.launch {
+            prefs.updateAiConfig(config)
+            refreshCouncil(_selectedSymbol.value)
+        }
+    }
+
+    /**
+     * Carga todo el catálogo remoto de modelos desde GET /models y luego,
+     * si [probeAfterLoad] es true, prueba todos y conserva SOLO los que funcionan.
+     */
+    fun loadAiModels(config: AiProviderConfig, probeAfterLoad: Boolean = false) {
+        viewModelScope.launch {
+            _aiModelsLoading.value = true
+            _aiStatusMessage.value = "Cargando catálogo de ${config.providerType.displayName}…"
+            val result = aiRepository.fetchModels(config)
+            result.fold(
+                onSuccess = { models ->
+                    val updated = config.copy(
+                        availableModels = models,
+                        modelName = if (config.modelName in models) config.modelName else models.first()
+                    )
+                    prefs.updateAiConfig(updated)
+                    _aiModelStatuses.value = models.map { AiModelStatus(id = it, isWorking = null) }
+                    _aiStatusMessage.value = "${models.size} modelo(s) cargados de ${config.providerType.displayName}."
+                    _aiModelsLoading.value = false
+                    if (probeAfterLoad) {
+                        probeAndKeepWorkingModels(updated, models)
+                    }
+                },
+                onFailure = { err ->
+                    _aiStatusMessage.value = "No se pudieron cargar modelos: ${err.message ?: "error de red"}"
+                    _aiModelsLoading.value = false
+                }
+            )
+        }
+    }
+
+    /**
+     * Prueba cada modelo en [modelsToTest] contra el proveedor real, ordena por latencia
+     * y GUARDA ÚNICAMENTE los que respondieron correctamente.
+     */
+    fun probeAndKeepWorkingModels(config: AiProviderConfig, modelsToTest: List<String> = config.availableModels) {
+        viewModelScope.launch {
+            val candidates = modelsToTest.ifEmpty { config.providerType.defaultModels }
+            _aiProbeRunning.value = true
+            _aiStatusMessage.value = "Probando ${candidates.size} modelo(s) en ${config.providerType.displayName}…"
+
+            val statuses = aiRepository.probeModels(config, candidates)
+            _aiModelStatuses.value = statuses
+            val working = statuses
+                .filter { it.isWorking == true }
+                .sortedBy { it.latencyMs ?: Long.MAX_VALUE }
+
+            if (working.isNotEmpty()) {
+                val workingIds = working.map { it.id }
+                val updated = config.copy(
+                    geminiEnabled = true,
+                    availableModels = workingIds,
+                    modelName = workingIds.first()
+                )
+                prefs.updateAiConfig(updated)
+                val best = working.first()
+                _aiStatusMessage.value =
+                    "${working.size} de ${statuses.size} modelos funcionan. Guardados solo los activos (principal: ${best.id} · ${best.latencyMs ?: 0} ms)."
+            } else {
+                _aiStatusMessage.value =
+                    "Ninguno de los ${statuses.size} modelos respondió (revisa clave, URL o límite gratuito). Se mantiene el Motor Local."
+            }
+            _aiProbeRunning.value = false
+        }
+    }
+
+    fun refreshLivePrices(forceRefresh: Boolean = false) {
+        viewModelScope.launch {
+            val symbols = assets.map { it.symbol }
+            val fetched = marketDataService.fetchLiveQuotes(symbols, forceRefresh = forceRefresh)
+            if (fetched.isNotEmpty()) {
+                _liveQuotes.value = _liveQuotes.value + fetched
+            }
+        }
     }
 
     fun refreshCouncil(symbol: String = _selectedSymbol.value) {
@@ -260,7 +378,7 @@ class TradingViewModel(application: Application) : AndroidViewModel(application)
 
             val stages = listOf(
                 Triple(AgentId.N, "Nexo buscando noticias y comunicados de $symbol…", 0.22f),
-                Triple(AgentId.A, "Ábaco calculando volatilidad, RSI y breakeven…", 0.44f),
+                Triple(AgentId.A, "Atlas calculando volatilidad, RSI Wilder y breakeven…", 0.44f),
                 Triple(AgentId.M, "Muro auditando riesgos y contradicciones…", 0.66f),
                 Triple(AgentId.E, "Estela proyectando escenarios alcistas…", 0.84f)
             )
@@ -269,7 +387,7 @@ class TradingViewModel(application: Application) : AndroidViewModel(application)
                 _activeCouncilAgent.value = agent
                 _orchestrationStageLabel.value = label
                 _orchestrationProgress.value = progress
-                delay(650L)
+                delay(380L)
                 completed.add(agent)
                 _completedCouncilAgents.value = completed.toSet()
             }
@@ -278,7 +396,6 @@ class TradingViewModel(application: Application) : AndroidViewModel(application)
             _coordinatorActive.value = true
             _orchestrationStageLabel.value = "Coordinador sintetizando veredicto final…"
             _orchestrationProgress.value = 0.94f
-            delay(550L)
 
             val asset = MarketSeedData.assetBySymbol(symbol)
             val report = aiRepository.analyzeCouncil(
@@ -289,8 +406,41 @@ class TradingViewModel(application: Application) : AndroidViewModel(application)
             _councilReport.value = report
             _coordinatorActive.value = false
             _orchestrationProgress.value = 1f
-            _orchestrationStageLabel.value = "Consejo completado ($symbol)"
+            _orchestrationStageLabel.value = "Consejo completado ($symbol · ${report.engineSource})"
             _councilLoading.value = false
+        }
+    }
+
+    fun askCouncilQuestion(question: String) {
+        val clean = question.trim()
+        if (clean.isEmpty() || _councilAsking.value) return
+        val now = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
+        val userMsg = CouncilChatMessage(
+            id = "u-${UUID.randomUUID().toString().take(8)}",
+            isUser = true,
+            text = clean,
+            timestampLabel = now
+        )
+        _councilChat.value = _councilChat.value + userMsg
+        viewModelScope.launch {
+            _councilAsking.value = true
+            val asset = MarketSeedData.assetBySymbol(_selectedSymbol.value)
+            val answer = aiRepository.askCouncil(
+                asset = asset,
+                report = _councilReport.value,
+                question = clean,
+                news = allNews
+            )
+            val engineLabel = _councilReport.value?.engineSource ?: "Motor Local Inteligente"
+            val aiMsg = CouncilChatMessage(
+                id = "a-${UUID.randomUUID().toString().take(8)}",
+                isUser = false,
+                text = answer,
+                engineLabel = engineLabel,
+                timestampLabel = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
+            )
+            _councilChat.value = _councilChat.value + aiMsg
+            _councilAsking.value = false
         }
     }
 
@@ -379,7 +529,8 @@ class TradingViewModel(application: Application) : AndroidViewModel(application)
             takeProfitPct = takeProfitPct,
             currentPortfolioValue = summary.portfolioValue,
             currentExposureUsd = summary.exposureValue,
-            limits = riskLimits.value
+            limits = riskLimits.value,
+            cashAvailableUsd = summary.cashAvailable
         )
     }
 
@@ -400,12 +551,17 @@ class TradingViewModel(application: Application) : AndroidViewModel(application)
                 takeProfitPct = takeProfitPct,
                 currentPortfolioValue = summary.portfolioValue,
                 currentExposureUsd = summary.exposureValue,
-                limits = limits
+                limits = limits,
+                cashAvailableUsd = summary.cashAvailable
             )
 
-            val idempotencyKey = "sim-${symbol}-${System.currentTimeMillis() / 1000}-${UUID.randomUUID().toString().take(6)}"
+            // Clave idempotente determinista en ventana de 5 segundos (sin UUID aleatorio)
+            // para bloquear realmente dobles toques accidentales.
+            val bucket5s = System.currentTimeMillis() / 5000L
+            val riskRounded = String.format(Locale.US, "%.0f", riskAmountUsd)
+            val idempotencyKey = "sim-BUY-${symbol}-${riskRounded}-${bucket5s}"
             if (dao.countOrdersByKey(idempotencyKey) > 0) {
-                _lastOrderFeedback.value = "Orden duplicada bloqueada."
+                _lastOrderFeedback.value = "Orden duplicada bloqueada (ventana de protección de 5s)."
                 return@launch
             }
 
@@ -498,7 +654,7 @@ class TradingViewModel(application: Application) : AndroidViewModel(application)
                     verdict = "En curso",
                     outcomeStatus = "PENDING",
                     sourcesSummary = "Simulación manual con stop ${String.format(Locale.US, "%.1f", stopLossPct)}%",
-                    modelVersion = "Paper Engine v2.0"
+                    modelVersion = "Paper Engine v2.1"
                 )
             )
             _lastOrderFeedback.value = "Simulación aprobada: ${String.format(Locale.US, "%.2f", check.recommendedQty)} uds. de ${asset.symbol} a ${String.format(Locale.US, "$%.2f", pessimisticPrice)}."
@@ -511,9 +667,11 @@ class TradingViewModel(application: Application) : AndroidViewModel(application)
             val asset = MarketSeedData.assetBySymbol(symbol)
             val exitPrice = asset.price * (1.0 - riskLimits.value.slippageBps / 10_000.0)
             val fee = (pos.quantity * exitPrice) * (riskLimits.value.commissionPct / 100.0)
+            val grossPnl = (exitPrice - pos.avgEntryPrice) * pos.quantity
+            val netPnl = grossPnl - fee
             dao.insertOrder(
                 PaperOrderEntity(
-                    idempotencyKey = "close-${symbol}-${System.currentTimeMillis()}",
+                    idempotencyKey = "close-${symbol}-${System.currentTimeMillis() / 5000L}",
                     symbol = symbol,
                     segment = pos.segment,
                     side = "SELL",
@@ -525,11 +683,37 @@ class TradingViewModel(application: Application) : AndroidViewModel(application)
                     stopLossPrice = pos.stopLossPrice,
                     takeProfitPrice = pos.takeProfitPrice,
                     origin = "MANUAL",
-                    note = "Cierre simulado de posición"
+                    note = "Cierre simulado · PnL neto est.: ${String.format(Locale.US, "$%.2f", netPnl)}"
                 )
             )
+            dao.insertRiskLog(
+                RiskAuditEntity(
+                    symbol = symbol,
+                    action = "POSITION_CLOSED",
+                    reason = "Cierre simulado a ${String.format(Locale.US, "$%.2f", exitPrice)} · PnL neto: ${String.format(Locale.US, "$%.2f", netPnl)} (comisión ${String.format(Locale.US, "$%.2f", fee)})."
+                )
+            )
+            // Resolver predicciones pendientes del mismo símbolo para cerrar el ciclo de aprendizaje
+            val pending = dao.getPendingPredictionsForSymbol(symbol)
+            pending.forEach { pred ->
+                val actualPct = if (pred.referencePrice > 0.0) {
+                    ((exitPrice - pred.referencePrice) / pred.referencePrice) * 100.0
+                } else {
+                    0.0
+                }
+                val isHit = (pred.predictedChangePct >= 0 && actualPct >= 0) ||
+                    (pred.predictedChangePct < 0 && actualPct < 0)
+                dao.insertPrediction(
+                    pred.copy(
+                        actualChangePct = actualPct,
+                        verdict = if (isHit) "Acierto direccional" else "Fallo direccional",
+                        outcomeStatus = if (isHit) "HIT" else "MISS"
+                    )
+                )
+            }
             dao.deletePosition(symbol)
-            _lastOrderFeedback.value = "Posición simulada $symbol cerrada a ${String.format(Locale.US, "$%.2f", exitPrice)}."
+            val resolvedNote = if (pending.isNotEmpty()) " · ${pending.size} predicción(es) calibradas" else ""
+            _lastOrderFeedback.value = "Posición $symbol cerrada a ${String.format(Locale.US, "$%.2f", exitPrice)} (PnL neto ${String.format(Locale.US, "$%.2f", netPnl)})$resolvedNote."
         }
     }
 

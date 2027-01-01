@@ -73,7 +73,8 @@ fun SimulatorScreen(
     onSelectStrategy: (StrategyType) -> Unit,
     onRunSimulation: () -> Unit,
     onOpenRisk: () -> Unit,
-    onOpenPaperTrading: () -> Unit
+    onOpenPaperTrading: () -> Unit,
+    onOpenOptionsSim: () -> Unit = {}
 ) {
     var compareAll by remember { mutableStateOf(false) }
 
@@ -151,6 +152,43 @@ fun SimulatorScreen(
                     Icon(Icons.Default.Shield, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("Riesgo")
+                }
+            }
+        }
+
+        // Options short-term simulation plan (+30 % / -10 %)
+        item {
+            ObsidianCard(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("open_options_sim_card"),
+                glowColor = AmberPrimary,
+                onClick = onOpenOptionsSim
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Opciones corto tiempo · Apertura doble +10/−2",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onBackground,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "Apertura en las 5 principales, call + put a la vez: " +
+                                "+10 % / −2 % en simulación, con diario y estadísticas. " +
+                                "También modo direccional +30/−10.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    SimulationBadge()
                 }
             }
         }

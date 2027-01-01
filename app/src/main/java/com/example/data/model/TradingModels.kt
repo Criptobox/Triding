@@ -80,6 +80,99 @@ enum class StrategyType(
     )
 }
 
+enum class AiProviderType(
+    val displayName: String,
+    val defaultBaseUrl: String,
+    val signupUrl: String,
+    val defaultModels: List<String>,
+    val isGeminiNative: Boolean = false,
+    val allowsAnonymous: Boolean = false,
+    val subtitle: String
+) {
+    GEMINI(
+        displayName = "Gemini",
+        defaultBaseUrl = "https://generativelanguage.googleapis.com/v1beta",
+        signupUrl = "https://aistudio.google.com/apikey",
+        defaultModels = listOf("gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash"),
+        isGeminiNative = true,
+        subtitle = "Google AI Studio · cuota gratuita"
+    ),
+    OPENROUTER(
+        displayName = "OpenRouter",
+        defaultBaseUrl = "https://openrouter.ai/api/v1",
+        signupUrl = "https://openrouter.ai/keys",
+        defaultModels = listOf(
+            "meta-llama/llama-3.3-70b-instruct:free",
+            "deepseek/deepseek-r1:free",
+            "google/gemini-2.0-flash-exp:free"
+        ),
+        subtitle = "Múltiples modelos :free con 1 clave"
+    ),
+    GROQ(
+        displayName = "Groq",
+        defaultBaseUrl = "https://api.groq.com/openai/v1",
+        signupUrl = "https://console.groq.com/keys",
+        defaultModels = listOf("llama-3.3-70b-versatile", "llama-3.1-8b-instant", "mixtral-8x7b-32768"),
+        subtitle = "Inferencia ultrarrápida gratuita"
+    ),
+    OPENCODE_ZEN(
+        displayName = "OpenCode Zen",
+        defaultBaseUrl = "https://opencode.ai/zen/v1",
+        signupUrl = "https://opencode.ai/auth",
+        defaultModels = listOf("deepseek-r1-free", "qwen-2.5-coder-free"),
+        allowsAnonymous = true,
+        subtitle = "Pasarela OpenCode · modelos gratuitos"
+    ),
+    CEREBRAS(
+        displayName = "Cerebras",
+        defaultBaseUrl = "https://api.cerebras.ai/v1",
+        signupUrl = "https://cloud.cerebras.ai",
+        defaultModels = listOf("llama3.1-8b", "llama-3.3-70b"),
+        subtitle = "Baja latencia · tier gratuito"
+    ),
+    NVIDIA(
+        displayName = "NVIDIA",
+        defaultBaseUrl = "https://integrate.api.nvidia.com/v1",
+        signupUrl = "https://build.nvidia.com",
+        defaultModels = listOf("meta/llama-3.3-70b-instruct", "deepseek-ai/deepseek-r1"),
+        subtitle = "NVIDIA NIM API compatible OpenAI"
+    ),
+    CUSTOM(
+        displayName = "Personalizada",
+        defaultBaseUrl = "https://api.openai.com/v1",
+        signupUrl = "https://platform.openai.com/api-keys",
+        defaultModels = listOf("gpt-4o-mini"),
+        subtitle = "Cualquier API compatible con OpenAI /v1"
+    )
+}
+
+data class AiModelStatus(
+    val id: String,
+    val isWorking: Boolean? = null,
+    val latencyMs: Long? = null,
+    val error: String? = null
+)
+
+data class AiProviderConfig(
+    val geminiEnabled: Boolean = false,
+    val providerType: AiProviderType = AiProviderType.GEMINI,
+    val baseUrl: String = AiProviderType.GEMINI.defaultBaseUrl,
+    val apiKey: String = "",
+    val modelName: String = "gemini-2.5-flash",
+    val availableModels: List<String> = AiProviderType.GEMINI.defaultModels,
+    val autoFailover: Boolean = true,
+    val temperature: Double = 0.25,
+    val showReasoningTrace: Boolean = true
+)
+
+data class CouncilChatMessage(
+    val id: String,
+    val isUser: Boolean,
+    val text: String,
+    val engineLabel: String = "",
+    val timestampLabel: String = ""
+)
+
 data class CandlePoint(
     val label: String,
     val open: Double,
@@ -139,7 +232,9 @@ data class AgentOpinion(
     val keyPoints: List<String>,
     val invalidationCondition: String,
     val confidenceLabel: String,
-    val isBullish: Boolean?
+    val isBullish: Boolean?,
+    val reasoningSteps: List<String> = emptyList(),
+    val confidenceScore: Int = 50
 )
 
 data class CouncilReport(
@@ -150,7 +245,10 @@ data class CouncilReport(
     val contradictions: List<String>,
     val opinions: List<AgentOpinion>,
     val requiresFirebaseNotice: Boolean,
-    val changeMindTrigger: String
+    val changeMindTrigger: String,
+    val engineSource: String = "Motor Local Inteligente",
+    val reasoningSummary: String = "",
+    val confidenceScore: Int = 50
 )
 
 data class ScenarioDetail(

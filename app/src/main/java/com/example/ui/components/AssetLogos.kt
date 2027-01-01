@@ -26,6 +26,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.model.AiProviderType
 import com.example.ui.theme.JetBrainsMonoFamily
 
 /**
@@ -263,6 +264,85 @@ fun AssetBrandLogo(
                 fontSize = (size.value * 0.34f).sp,
                 fontWeight = FontWeight.Bold
             )
+        }
+    }
+}
+
+
+/**
+ * Offline vector brand emblems for each supported AI provider
+ * so Settings chips and status cards display recognizable logos with zero network calls.
+ */
+@Composable
+fun AiProviderLogo(
+    providerType: AiProviderType,
+    size: Dp = 18.dp,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        when (providerType) {
+            AiProviderType.GEMINI -> {
+                val star = Path().apply {
+                    moveTo(w * 0.5f, h * 0.06f)
+                    quadraticTo(w * 0.56f, h * 0.44f, w * 0.94f, h * 0.5f)
+                    quadraticTo(w * 0.56f, h * 0.56f, w * 0.5f, h * 0.94f)
+                    quadraticTo(w * 0.44f, h * 0.56f, w * 0.06f, h * 0.5f)
+                    quadraticTo(w * 0.44f, h * 0.44f, w * 0.5f, h * 0.06f)
+                    close()
+                }
+                drawPath(
+                    path = star,
+                    brush = Brush.linearGradient(listOf(Color(0xFF4B8DFF), Color(0xFFA855F7)))
+                )
+            }
+            AiProviderType.OPENROUTER -> {
+                val path = Path().apply {
+                    moveTo(w * 0.16f, h * 0.80f)
+                    lineTo(w * 0.50f, h * 0.18f)
+                    lineTo(w * 0.84f, h * 0.80f)
+                }
+                drawPath(path, Color(0xFFF59E0B), style = Stroke(width = w * 0.13f, cap = StrokeCap.Round))
+                drawLine(Color(0xFFF59E0B), Offset(w * 0.30f, h * 0.58f), Offset(w * 0.70f, h * 0.58f), strokeWidth = w * 0.12f, cap = StrokeCap.Round)
+            }
+            AiProviderType.GROQ -> {
+                val bolt = Path().apply {
+                    moveTo(w * 0.56f, h * 0.08f)
+                    lineTo(w * 0.18f, h * 0.56f)
+                    lineTo(w * 0.48f, h * 0.56f)
+                    lineTo(w * 0.42f, h * 0.92f)
+                    lineTo(w * 0.82f, h * 0.44f)
+                    lineTo(w * 0.52f, h * 0.44f)
+                    close()
+                }
+                drawPath(bolt, Color(0xFFF97316))
+            }
+            AiProviderType.OPENCODE_ZEN -> {
+                drawCircle(Color(0xFF38BDF8), radius = w * 0.38f, style = Stroke(width = w * 0.13f))
+                drawLine(Color(0xFF38BDF8), Offset(w * 0.30f, h * 0.50f), Offset(w * 0.70f, h * 0.50f), strokeWidth = w * 0.11f, cap = StrokeCap.Round)
+            }
+            AiProviderType.CEREBRAS -> {
+                drawArc(Color(0xFFFF5263), startAngle = 20f, sweepAngle = 300f, useCenter = false, style = Stroke(width = w * 0.13f, cap = StrokeCap.Round))
+                drawCircle(Color(0xFFFF5263), radius = w * 0.16f)
+            }
+            AiProviderType.NVIDIA -> {
+                val eye = Path().apply {
+                    moveTo(w * 0.10f, h * 0.52f)
+                    cubicTo(w * 0.30f, h * 0.16f, w * 0.70f, h * 0.16f, w * 0.90f, h * 0.52f)
+                    cubicTo(w * 0.70f, h * 0.84f, w * 0.30f, h * 0.84f, w * 0.10f, h * 0.52f)
+                    close()
+                }
+                drawPath(eye, Color(0xFF84CC16), style = Stroke(width = w * 0.12f))
+                drawCircle(Color(0xFF84CC16), radius = w * 0.14f)
+            }
+            AiProviderType.CUSTOM -> {
+                drawCircle(Color(0xFFA78BFA), radius = w * 0.18f)
+                drawLine(Color(0xFFA78BFA), Offset(w * 0.5f, h * 0.10f), Offset(w * 0.5f, h * 0.28f), strokeWidth = w * 0.10f, cap = StrokeCap.Round)
+                drawLine(Color(0xFFA78BFA), Offset(w * 0.5f, h * 0.72f), Offset(w * 0.5f, h * 0.90f), strokeWidth = w * 0.10f, cap = StrokeCap.Round)
+                drawLine(Color(0xFFA78BFA), Offset(w * 0.10f, h * 0.5f), Offset(w * 0.28f, h * 0.5f), strokeWidth = w * 0.10f, cap = StrokeCap.Round)
+                drawLine(Color(0xFFA78BFA), Offset(w * 0.72f, h * 0.5f), Offset(w * 0.90f, h * 0.5f), strokeWidth = w * 0.10f, cap = StrokeCap.Round)
+            }
         }
     }
 }

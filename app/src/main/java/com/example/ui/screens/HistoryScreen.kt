@@ -73,6 +73,19 @@ fun HistoryScreen(
     val resolved = remember(predictions) { predictions.filter { it.actualChangePct != null } }
     val hits = remember(resolved) { resolved.count { it.outcomeStatus == "HIT" } }
     val samplePct = if (resolved.isNotEmpty()) (hits.toDouble() / resolved.size) * 100.0 else 0.0
+    val maePct = remember(resolved) {
+        if (resolved.isEmpty()) 0.0
+        else resolved.map { kotlin.math.abs((it.actualChangePct ?: 0.0) - it.predictedChangePct) }.average()
+    }
+    // Brier Score simplificado: menor es mejor (0.00 = calibración perfecta, 0.25 = azar)
+    val brierScore = remember(resolved) {
+        if (resolved.isEmpty()) 0.0
+        else resolved.map { p ->
+            val outcome = if (p.outcomeStatus == "HIT") 1.0 else 0.0
+            val prob = (0.5 + (p.predictedChangePct / 40.0)).coerceIn(0.1, 0.9)
+            (prob - outcome) * (prob - outcome)
+        }.average()
+    }
 
     val displayed = remember(predictions, showResultsOnly) {
         if (showResultsOnly) resolved else predictions
@@ -102,7 +115,7 @@ fun HistoryScreen(
     Column(modifier = Modifier.fillMaxSize()) {
         SubScreenHeader(
             title = "Historial y Aprendizaje",
-            subtitle = "Trazabilidad completa · Exportación CSV",
+            subtitle = if (resolved.isNotEmpty()) "Acierto ${String.format(Locale.US, "%.0f%%", samplePct)} · MAE ${String.format(Locale.US, "%.2f%%", maePct)}" else "Trazabilidad completa · Exportación CSV",
             onBack = onBack,
             leadingLogo = {
                 SectionLogoBadge(icon = Icons.Default.History, accent = EmeraldBull, size = 34.dp)
@@ -198,7 +211,7 @@ fun HistoryScreen(
                                 color = MaterialTheme.colorScheme.onBackground
                             )
                             Text(
-                                text = "${resolved.size}/250 observaciones mínimas. Los cambios de estrategia requieren revisión semanal y aprobación humana.",
+                                text = "${resolved.size}/250 obs. · MAE ${String.format(Locale.US, "%.2f%%", maePct)} · Brier ${String.format(Locale.US, "%.3f", brierScore)} (0=óptimo).",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

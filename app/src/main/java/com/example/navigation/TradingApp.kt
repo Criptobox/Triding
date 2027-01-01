@@ -42,6 +42,7 @@ import com.example.ui.screens.ExplorerScreen
 import com.example.ui.screens.HistoryScreen
 import com.example.ui.screens.NewsScreen
 import com.example.ui.screens.OpportunitiesScreen
+import com.example.ui.screens.OptionsSimScreen
 import com.example.ui.screens.PaperTradingScreen
 import com.example.ui.screens.RadarScreen
 import com.example.ui.screens.RiskScreen
@@ -73,6 +74,11 @@ fun TradingApp(
     val noOpportunityMode by viewModel.noOpportunityMode.collectAsStateWithLifecycle()
     val riskLimits by viewModel.riskLimits.collectAsStateWithLifecycle()
     val jiHuConfig by viewModel.jiHuConfig.collectAsStateWithLifecycle()
+    val aiConfig by viewModel.aiConfig.collectAsStateWithLifecycle()
+    val aiModelStatuses by viewModel.aiModelStatuses.collectAsStateWithLifecycle()
+    val aiModelsLoading by viewModel.aiModelsLoading.collectAsStateWithLifecycle()
+    val aiProbeRunning by viewModel.aiProbeRunning.collectAsStateWithLifecycle()
+    val aiStatusMessage by viewModel.aiStatusMessage.collectAsStateWithLifecycle()
     val updateState by viewModel.updateState.collectAsStateWithLifecycle()
     val positions by viewModel.positions.collectAsStateWithLifecycle()
     val orders by viewModel.orders.collectAsStateWithLifecycle()
@@ -83,6 +89,8 @@ fun TradingApp(
     val selectedTimeframe by viewModel.selectedTimeframe.collectAsStateWithLifecycle()
     val councilReport by viewModel.councilReport.collectAsStateWithLifecycle()
     val councilLoading by viewModel.councilLoading.collectAsStateWithLifecycle()
+    val councilChat by viewModel.councilChat.collectAsStateWithLifecycle()
+    val councilAsking by viewModel.councilAsking.collectAsStateWithLifecycle()
     val activeCouncilAgent by viewModel.activeCouncilAgent.collectAsStateWithLifecycle()
     val completedCouncilAgents by viewModel.completedCouncilAgents.collectAsStateWithLifecycle()
     val coordinatorActive by viewModel.coordinatorActive.collectAsStateWithLifecycle()
@@ -184,7 +192,10 @@ fun TradingApp(
                         onSelectAsset = viewModel::selectAsset,
                         onRefreshCouncil = { viewModel.refreshCouncil(selectedSymbol) },
                         onOpenScenarios = { navController.navigate(NavRoutes.SCENARIOS) },
-                        onOpenNews = { navController.navigate(NavRoutes.NEWS) }
+                        onOpenNews = { navController.navigate(NavRoutes.NEWS) },
+                        chatMessages = councilChat,
+                        isAskingChat = councilAsking,
+                        onAskQuestion = viewModel::askCouncilQuestion
                     )
                 }
 
@@ -199,7 +210,14 @@ fun TradingApp(
                         onSelectStrategy = viewModel::selectStrategy,
                         onRunSimulation = { viewModel.runSimulation(selectedSymbol, selectedStrategy) },
                         onOpenRisk = { navController.navigate(NavRoutes.RISK) },
-                        onOpenPaperTrading = { navController.navigate(NavRoutes.PAPER_TRADING) }
+                        onOpenPaperTrading = { navController.navigate(NavRoutes.PAPER_TRADING) },
+                        onOpenOptionsSim = { navController.navigate(NavRoutes.OPTIONS_SIM) }
+                    )
+                }
+
+                composable(NavRoutes.OPTIONS_SIM) {
+                    OptionsSimScreen(
+                        onBack = { navController.popBackStack() }
                     )
                 }
 
@@ -214,7 +232,15 @@ fun TradingApp(
                         onTestAlert = viewModel::postTestAlert,
                         onScanAlerts = viewModel::scanAndPostAlerts,
                         onOpenHistory = { navController.navigate(NavRoutes.HISTORY) },
-                        onOpenRisk = { navController.navigate(NavRoutes.RISK) }
+                        onOpenRisk = { navController.navigate(NavRoutes.RISK) },
+                        aiConfig = aiConfig,
+                        aiModelStatuses = aiModelStatuses,
+                        aiModelsLoading = aiModelsLoading,
+                        aiProbeRunning = aiProbeRunning,
+                        aiStatusMessage = aiStatusMessage,
+                        onSaveAiConfig = viewModel::updateAiConfig,
+                        onLoadAiModels = viewModel::loadAiModels,
+                        onProbeAiModels = { cfg -> viewModel.probeAndKeepWorkingModels(cfg) }
                     )
                 }
 

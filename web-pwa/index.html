@@ -55,15 +55,32 @@
     .down { color: var(--coral); font-weight: 600; font-size: 13px; }
     .row { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
     .agents { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 10px; text-align: center; }
+    @keyframes softHalo {
+      0%, 100% { box-shadow: 0 0 0 0 rgba(245, 158, 11, 0.22); }
+      50% { box-shadow: 0 0 18px 2px rgba(245, 158, 11, 0.42); }
+    }
     .agent {
       background: var(--surface-elev);
       border: 1px solid var(--border);
       border-radius: 14px;
       padding: 10px 6px;
       font-size: 12px;
-      transition: transform 0.25s ease, border-color 0.25s ease;
+      transition: transform 0.35s cubic-bezier(.2,.8,.2,1), border-color 0.3s ease, box-shadow 0.35s ease;
     }
-    .agent.active { transform: translateY(-4px); border-color: var(--amber); }
+    .agent.active {
+      transform: translateY(-3px) scale(1.04);
+      border-color: var(--amber);
+      animation: softHalo 1.5s ease-in-out infinite;
+    }
+    .agent.done { border-color: rgba(16, 217, 123, 0.65); }
+    .chat-box { margin-top: 10px; display: flex; flex-direction: column; gap: 6px; }
+    .chat-msg { background: var(--surface-elev); border: 1px solid var(--border); border-radius: 10px; padding: 8px 10px; font-size: 12px; line-height: 1.4; }
+    .chat-msg.user { border-color: rgba(245, 158, 11, 0.45); background: rgba(245, 158, 11, 0.08); }
+    .chat-row { display: flex; gap: 8px; margin-top: 8px; }
+    .chat-input {
+      flex: 1; background: var(--surface-elev); border: 1px solid var(--border);
+      border-radius: 10px; padding: 10px 12px; color: var(--text); font-size: 13px;
+    }
     .agent .code { font-weight: 800; font-size: 15px; display: block; margin-bottom: 2px; }
     .btn {
       width: 100%;
@@ -171,12 +188,41 @@
           <div class="agent" id="ag-M"><span class="code" style="color:#F43F5E">M</span>Riesgo</div>
           <div class="agent" id="ag-E"><span class="code" style="color:#10D97B">E</span>Alcista</div>
         </div>
-        <button id="run-agents-btn" class="btn" style="margin-top:12px;">Ejecutar secuencia demo</button>
+        <button id="run-agents-btn" class="btn" style="margin-top:12px;">Ejecutar debate 2 rondas</button>
+        <div id="reasoning-box" class="chat-msg hidden" style="margin-top:10px;"></div>
+        <div class="chat-box" id="pwa-chat"></div>
+        <div class="chat-row">
+          <input id="pwa-question" class="chat-input" type="text" placeholder="Pregunta al Consejo (ej: ¿soporte o riesgo?)…" />
+          <button id="pwa-send" class="btn" style="width:auto;padding:10px 14px;">Enviar</button>
+        </div>
       </div>
 
       <div class="actions" style="margin-top:12px;">
         <button id="alert-btn" class="btn secondary">Activar alertas web</button>
         <a href="https://github.com" target="_blank" rel="noopener" class="btn secondary" style="text-align:center;text-decoration:none;">Descargar APK</a>
+      </div>
+
+      <div class="card amber" style="margin-top:12px;">
+        <div class="row">
+          <strong>Opciones corto tiempo · Apertura doble +10/−2</strong>
+          <span class="badge">SIMULACIÓN</span>
+        </div>
+        <p class="muted" style="margin-top:8px;line-height:1.5;">
+          Apertura 9:35 ET en las 5 principales (SPY, QQQ, AAPL, MSFT, NVDA),
+          call + put a la vez en cada una, mitad en cada pata. Pata ganadora
+          <strong style="color:var(--emerald)">+10 %</strong>, perdedora
+          <strong style="color:var(--coral)">−2 %</strong>: movimiento fuerte neto
+          +4 % del principal, latigazo neto −2 %. Todo cerrado en la primera hora.
+          Las 5 suelen moverse juntas (correlación). Modo direccional +30/−10
+          también en la app. El <strong>piloto automático</strong> que pone las
+          operaciones solo al abrir el mercado (9:35 ET, con prima estimada por
+          modelo, sin órdenes reales) vive en la app Android.
+        </p>
+        <div class="chat-row">
+          <input id="opt-account" class="chat-input" type="number" min="0" step="any" value="1000" placeholder="Cuenta ($)" />
+          <input id="opt-investment" class="chat-input" type="number" min="0" step="any" value="100" placeholder="Inversión por principal ($)" />
+        </div>
+        <div id="opt-result" class="chat-msg" style="margin-top:10px;"></div>
       </div>
     </section>
 
@@ -261,21 +307,55 @@
 
     document.getElementById('run-agents-btn').addEventListener('click', async () => {
       const steps = [
-        ['ag-N', 'Nexo buscando noticias…'],
-        ['ag-A', 'Ábaco calculando métricas…'],
-        ['ag-M', 'Muro auditando riesgo…'],
-        ['ag-E', 'Estela proyectando escenarios…']
+        ['ag-N', 'Ronda 1 · Nexo filtrando noticias…'],
+        ['ag-A', 'Ronda 1 · Atlas calculando RSI Wilder y EV…'],
+        ['ag-M', 'Ronda 1 · Muro auditando riesgo…'],
+        ['ag-E', 'Ronda 1 · Estela proyectando escenarios…'],
+        ['ag-M', 'Ronda 2 · Muro refuta tesis de Estela…'],
+        ['ag-E', 'Ronda 2 · Estela responde con condición de invalidez…']
       ];
       const lbl = document.getElementById('stage-label');
+      const rBox = document.getElementById('reasoning-box');
+      rBox.classList.add('hidden');
+      document.querySelectorAll('.agent').forEach((a) => a.classList.remove('active', 'done'));
       for (const [id, text] of steps) {
         document.querySelectorAll('.agent').forEach((a) => a.classList.remove('active'));
-        document.getElementById(id).classList.add('active');
+        const el = document.getElementById(id);
+        el.classList.add('active');
         lbl.textContent = text;
-        await new Promise((r) => setTimeout(r, 650));
+        await new Promise((r) => setTimeout(r, 420));
+        el.classList.add('done');
       }
       document.querySelectorAll('.agent').forEach((a) => a.classList.remove('active'));
-      lbl.textContent = 'Veredicto demo completado';
+      lbl.textContent = 'Debate 2 rondas completado · Vigilar';
+      rBox.classList.remove('hidden');
+      rBox.innerHTML = '<strong>Coordinador (Ronda 2):</strong> Muro advierte de volatilidad y riesgo de gap; Estela acota invalidez bajo soporte. Recomendación: <em>Vigilar confirmación</em>.';
     });
+
+    // Calculadora apertura doble +10/-2 (simulación): inversión por principal,
+    // mitad call / mitad put, en las 5 principales a la vez.
+    function updateOptionsCalc() {
+      const account = parseFloat(document.getElementById('opt-account').value) || 0;
+      const investment = parseFloat(document.getElementById('opt-investment').value) || 0;
+      const leg = investment / 2;
+      const strong = leg * 0.10 - leg * 0.02;
+      const whipsaw = investment * 0.02;
+      const maxPerSymbol = account > 0 ? (account * 0.01) / (5 * 0.02) : 0;
+      const over = investment > maxPerSymbol + 0.005;
+      document.getElementById('opt-result').innerHTML =
+        'Por principal: call $' + leg.toFixed(2) + ' · put $' + leg.toFixed(2) + '<br/>' +
+        'Movimiento fuerte: <strong style="color:var(--emerald)">+$' + strong.toFixed(2) +
+        '</strong> (+4 %) · Latigazo: <strong style="color:var(--coral)">−$' +
+        whipsaw.toFixed(2) + '</strong> (−2 %)<br/>' +
+        'Las 5 a la vez: inversión $' + (investment * 5).toFixed(2) +
+        ' · si todas fuertes +$' + (strong * 5).toFixed(2) +
+        ' · si todas latigazo −$' + (whipsaw * 5).toFixed(2) + '<br/>' +
+        'Inversión máxima por principal (riesgo 1 %): <strong>$' + maxPerSymbol.toFixed(2) + '</strong>' +
+        (over ? '<br/><span style="color:var(--coral)">⚠️ Supera el máximo: si las 5 dan latigazo pierdes más del 1 % de la cuenta.</span>' : '');
+    }
+    document.getElementById('opt-account').addEventListener('input', updateOptionsCalc);
+    document.getElementById('opt-investment').addEventListener('input', updateOptionsCalc);
+    updateOptionsCalc();
 
     document.getElementById('alert-btn').addEventListener('click', async () => {
       if (!('Notification' in window)) {
@@ -288,6 +368,30 @@
           body: 'Notificaciones web activadas (modo SIMULACIÓN).'
         });
       }
+    });
+
+    document.getElementById('pwa-send').addEventListener('click', () => {
+      const input = document.getElementById('pwa-question');
+      const q = input.value.trim();
+      if (!q) return;
+      const box = document.getElementById('pwa-chat');
+      const uDiv = document.createElement('div');
+      uDiv.className = 'chat-msg user';
+      uDiv.textContent = 'Tú: ' + q;
+      box.appendChild(uDiv);
+
+      const lower = q.toLowerCase();
+      let ans = 'Coordinador: Con el modo local PWA, mantén disciplina de riesgo (máx. 2% por operación simulada) y espera confirmación con volumen.';
+      if (lower.includes('soporte') || lower.includes('cae') || lower.includes('riesgo')) {
+        ans = 'Muro & Atlas: Si el precio cierra por debajo del soporte con volumen creciente, la tesis alcista se invalida. Respeta el stop loss simulado.';
+      } else if (lower.includes('resistencia') || lower.includes('compra') || lower.includes('sube')) {
+        ans = 'Estela: Espera ruptura confirmada sobre resistencia con volumen >1.3x antes de simular entrada.';
+      }
+      const aDiv = document.createElement('div');
+      aDiv.className = 'chat-msg';
+      aDiv.textContent = ans;
+      box.appendChild(aDiv);
+      input.value = '';
     });
   </script>
 </body>
